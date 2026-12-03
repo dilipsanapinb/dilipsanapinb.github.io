@@ -285,9 +285,55 @@ header.shadow { border-color: var(--card-border); }
   #nav-menu.active { display: flex; }
   .nav-link.resume .nav-link-btn { margin: .4rem 0 0; justify-content: center; }
 }
+@media (max-width: 960px) {
+  /* Menu: full-width rows that are easy to tap. */
+  #nav-menu .nav-link-btn { display: flex; padding: .65rem 1rem; font-size: 1rem; }
+  .nav-link.resume .nav-link-btn { width: 100%; }
+  /* The GitHub calendar is wider than a phone: scroll inside its panel, not the page. */
+  #cal-git { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  .react-activity-calendar .calendar { min-width: 680px; }
+  /* Touch screens: links get 44px rows; long addresses wrap instead of overflowing. */
+  .project-links a { min-height: 44px; flex: 1 1 0; justify-content: center; }
+  .contact-list a, .about-facts a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
+}
 @media (max-width: 640px) {
-  .section { padding: 4.5rem 0; }
+  .section { padding: 4rem 0; }
+  .container { width: min(1120px, 100% - 2rem); }
   .project-grid, .skill-groups, .work-grid, .about-facts { grid-template-columns: 1fr; }
   .code-card { display: none; }
   .footer-inner { flex-direction: column; gap: 1rem; }
+
+  /* Hero: a smaller photo so the name and intro are on the first screen. */
+  .hero { padding: 6.5rem 0 2.5rem; }
+  .hero-grid { gap: 1.8rem; }
+  .home-img { width: min(200px, 55vw); height: auto; }
+  .photo-ring { border-radius: 26px; }
+  .home-img { border-radius: 21px; }
+  .eyebrow { margin-bottom: 1rem; }
+  .hero-ctas { margin: 1.5rem 0 1.3rem; }
+  .hero-ctas .btn { flex: 1 1 0; justify-content: center; min-height: 48px; padding-inline: 1rem; white-space: nowrap; }
+  .stats { margin-top: 3rem; gap: .75rem; }
+  .stat { padding: 1rem; }
+  .stat strong { font-size: 1.55rem; }
+
+  /* Experience: a narrower timeline gutter leaves the cards room to breathe. */
+  .timeline { padding-left: 1.4rem; gap: 2rem; }
+  .experience-item::before { left: calc(-1.4rem + 1px); }
+  .experience-title { font-size: 1.15rem; }
+  .work-card, .skill-group, .panel { padding: 1.1rem; }
+
+  /* 16px stops iPhone Safari zooming the page when a field is focused. */
+  .contact-form input, .contact-form textarea { font-size: 16px; }
+  .contact-form .btn { min-height: 48px; }
+}
+@media (max-width: 360px) {
+  .hero-ctas { flex-direction: column; }
+  .logo span:last-child { display: none; }
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat strong { font-size: 1.35rem; }
+  .stat span { font-size: .8rem; }
+}
+/* The calendar library adds a "Skip to contributions year list" link from GitHub's markup. */
+.react-activity-calendar .sr-only, .react-activity-calendar .show-on-focus:not(:focus) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }

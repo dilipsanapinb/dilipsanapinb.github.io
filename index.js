@@ -14,15 +14,29 @@ setTheme(localStorage.getItem('theme') || 'dark');
 themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
 
 // ----- Header + mobile menu -----
+const setMenu = (open) => {
+  navbar.classList.toggle('active', open);
+  menu.setAttribute('aria-expanded', String(open));
+  menu.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  menu.innerHTML = open ? "<i class='bx bx-x'></i>" : "<i class='bx bx-menu'></i>";
+};
+setMenu(false);
 window.addEventListener('scroll', () => {
   header.classList.toggle('shadow', window.scrollY > 0);
-  navbar.classList.remove('active');
+  if (navbar.classList.contains('active')) setMenu(false);
 }, { passive: true });
 menu.addEventListener('click', (e) => {
   e.stopPropagation();
-  navbar.classList.toggle('active');
+  setMenu(!navbar.classList.contains('active'));
 });
-navbar.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => navbar.classList.remove('active')));
+navbar.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+// Close on a tap outside the menu, or on Escape.
+document.addEventListener('click', (e) => {
+  if (navbar.classList.contains('active') && !navbar.contains(e.target)) setMenu(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && navbar.classList.contains('active')) { setMenu(false); menu.focus(); }
+});
 
 // ----- Highlight the nav link for the section in view -----
 const links = [...document.querySelectorAll('#nav-menu .nav-link-btn[href^="#"]')];
@@ -48,6 +62,18 @@ document.querySelectorAll('.reveal').forEach((el) => revealObserver.observe(el))
 
 // ----- GitHub contribution calendar -----
 if (window.GitHubCalendar) {
+  // On narrow screens the calendar scrolls inside its panel; start at the right end so the most
+  // recent months show first instead of last December.
+  const calPanel = document.getElementById('cal-git');
+  // The scrolling box is an unnamed div inside GitHub's markup, so scroll whichever one can.
+  const showLatest = () => {
+    for (const el of [calPanel, ...calPanel.querySelectorAll('div')]) {
+      if (el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).overflowX !== 'hidden') el.scrollLeft = el.scrollWidth;
+    }
+  };
+  new MutationObserver((_, obs) => {
+    if (calPanel.querySelector('table, svg')) { obs.disconnect(); requestAnimationFrame(showLatest); }
+  }).observe(calPanel, { childList: true, subtree: true });
   GitHubCalendar('.react-activity-calendar', 'dilipsanapinb', { responsive: true, tooltips: true, global_stats: false });
 }
 
