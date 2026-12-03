@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Real-time Features with Socket.io and React | Dilip Sanap</title>
+  <meta name="description" content="Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/realtime-socketio-react.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Real-time Features with Socket.io and React | Dilip Sanap">
+  <meta property="og:description" content="Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/realtime-socketio-react.html">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Real-time Features with Socket.io and React","description":"Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.","datePublished":"2024-09-18","author":{"@type":"Person","name":"Dilip Sanap","url":"https://dilipsanap.com"},"mainEntityOfPage":"https://dilipsanap.com/articles/realtime-socketio-react.html","keywords":"Socket.io, Real-time, React"}</script>
+</head>
+<body class="article-page">
+  <div class="read-progress" aria-hidden="true"><span></span></div>
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./index.html"><i class='bx bx-book-open'></i> <span>All articles</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="article-hero">
+      <div class="article-hero-cover" style="--h:130" aria-hidden="true"><i class='bx bx-message-dots'></i></div>
+      <div class="container article-hero-inner">
+        <a class="back-link" href="../index.html#articles"><i class='bx bx-left-arrow-alt'></i> Back to portfolio</a>
+        <div class="tags"><span>Socket.io</span><span>Real-time</span><span>React</span></div>
+        <h1>Real-time Features with Socket.io and React</h1>
+        <p class="article-lede">Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.</p>
+        <p class="article-meta"><span class="byline"><span class="logo-mark">DS</span> Dilip Sanap</span> &middot; <time datetime="2024-09-18">18 September 2024</time> &middot; 9 min read</p>
+      </div>
+    </section>
+    <div class="container article-layout">
+      <aside class="article-toc">
+        <details open>
+          <summary>On this page</summary>
+          <ol><li class="toc-h2"><a href="#server-setup">Running Socket.io alongside Express</a></li><li class="toc-h2"><a href="#authenticating-the-handshake">Authenticating the handshake</a></li><li class="toc-h2"><a href="#rooms-and-acknowledgements">Rooms, emitting and acknowledgements</a></li><li class="toc-h2"><a href="#react-socket-provider">One connection in React with a context and hook</a></li><li class="toc-h2"><a href="#reconnection-and-missed-messages">Reconnection and missed messages</a></li><li class="toc-h2"><a href="#scaling-past-one-server">Scaling past one server</a></li><li class="toc-h3"><a href="#redis-adapter">The Redis adapter</a></li><li class="toc-h3"><a href="#sticky-sessions">Sticky sessions</a></li><li class="toc-h2"><a href="#takeaways">Key takeaways</a></li></ol>
+        </details>
+      </aside>
+      <article class="prose">
+<p>Real-time features look easy in a demo. You open a socket, emit an event, and a message appears in another tab. The hard parts show up later: who is allowed to receive which event, what happens when a laptop sleeps for ten minutes, and why messages vanish once you run a second server instance.</p>
+<p>I built real-time chat and notifications with Socket.io on a penetration-testing-as-a-service platform, and I used the same stack for a personal task manager and chat app. This article walks through the setup I keep coming back to: an authenticated handshake, rooms, acknowledgements, a single shared connection in React, recovery after reconnects, and scaling past one Node.js process.</p>
+
+<h2 id="server-setup">Running Socket.io alongside Express</h2>
+<p>Socket.io does not need its own port. It attaches to the same HTTP server that Express uses. That keeps CORS, TLS termination and deployment simple, because there is one process and one origin.</p>
+<pre><code class="language-js">// server.js
+import express from 'express';
+import { createServer } from 'node:http';
+import { Server } from 'socket.io';
+
+const app = express();
+app.use(express.json());
+
+const httpServer = createServer(app);
+
+export const io = new Server(httpServer, {
+  cors: {
+    origin: process.env.WEB_ORIGIN, // e.g. https://app.example.com
+    credentials: true,
+  },
+});
+
+app.get('/health', (req, res) =&gt; res.json({ ok: true }));
+
+httpServer.listen(process.env.PORT ?? 4000, () =&gt; {
+  console.log('API and sockets listening');
+});
+</code></pre>
+<p>Two details matter here. First, call <code>listen</code> on <code>httpServer</code>, not on <code>app</code>. If you call <code>app.listen()</code>, Express creates a second server that Socket.io never sees. Second, set <code>cors.origin</code> to a real origin. A wildcard combined with credentials is rejected by browsers, and a wildcard without credentials is too permissive for an authenticated app.</p>
+
+<h2 id="authenticating-the-handshake">Authenticating the handshake</h2>
+<p>The most common mistake I see is authenticating inside individual event handlers, or not at all. On a security product that is not acceptable. Every socket should be tied to a verified user before it can join any room or receive any event.</p>
+<p>Socket.io gives you a clean place for this: the <code>auth</code> option on the client, and <code>io.use()</code> middleware on the server. The middleware runs once per connection, before the <code>connection</code> event fires.</p>
+<pre><code class="language-js">// auth.js
+import jwt from 'jsonwebtoken';
+import { io } from './server.js';
+
+io.use((socket, next) =&gt; {
+  const token = socket.handshake.auth?.token;
+  if (!token) {
+    return next(new Error('unauthorized'));
+  }
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    socket.data.user = { id: payload.sub, role: payload.role };
+    next();
+  } catch {
+    next(new Error('unauthorized'));
+  }
+});
+</code></pre>
+<p>When <code>next</code> receives an error, the client gets a <code>connect_error</code> event with that message, and the connection is refused. Store whatever you need about the user on <code>socket.data</code>. It is the supported place for per-socket state, and with the Redis adapter it is also visible to <code>fetchSockets()</code> calls from other nodes.</p>
+<aside class="callout warn">Do not put the token in the query string. Query strings end up in access logs and proxy logs. The <code>auth</code> payload travels in the handshake body instead. Also remember that a socket can live for hours: if your tokens are short-lived, either disconnect sockets when the token expires or re-check permissions on sensitive events.</aside>
+
+<h2 id="rooms-and-acknowledgements">Rooms, emitting and acknowledgements</h2>
+<p>Rooms are server-side groups of sockets. A client cannot join a room by itself; only your server code can call <code>socket.join()</code>. That makes rooms a natural place to enforce authorization.</p>
+<p>I use two kinds of rooms:</p>
+<ul>
+<li><strong>A personal room per user</strong>, such as <code>user:42</code>. Every socket of that user joins it on connect. Notifications go here, so they reach every open tab and device.</li>
+<li><strong>A room per conversation</strong>, such as <code>conversation:abc</code>. A socket joins only after the server checks that the user is a participant.</li>
+</ul>
+<pre><code class="language-js">// handlers.js
+import { io } from './server.js';
+import { canAccessConversation, saveMessage } from './chat-service.js';
+
+io.on('connection', (socket) =&gt; {
+  const { id: userId } = socket.data.user;
+  socket.join(`user:${userId}`);
+
+  socket.on('conversation:join', async (conversationId, ack) =&gt; {
+    if (!(await canAccessConversation(userId, conversationId))) {
+      return ack({ ok: false, error: 'forbidden' });
+    }
+    socket.join(`conversation:${conversationId}`);
+    ack({ ok: true });
+  });
+
+  socket.on('message:send', async ({ conversationId, body, clientId }, ack) =&gt; {
+    if (!socket.rooms.has(`conversation:${conversationId}`)) {
+      return ack({ ok: false, error: 'not-joined' });
+    }
+    const message = await saveMessage({ conversationId, userId, body, clientId });
+    // Everyone in the room except the sender
+    socket.to(`conversation:${conversationId}`).emit('message:new', message);
+    ack({ ok: true, message });
+  });
+});
+</code></pre>
+<p>Note the order in <code>message:send</code>: persist first, then broadcast, then acknowledge. The database is the source of truth. If the write fails, nobody sees a message that does not exist.</p>
+<p>The acknowledgement callback is the last argument a handler receives. It gives the sender a confirmed result, including the server-generated id and timestamp. On the client I attach a <code>clientId</code> to every message. If the user retries after a timeout, the server can use it to de-duplicate, for example with a unique index on <code>clientId</code>.</p>
+<p>Use <code>socket.to(room)</code> to exclude the sender and <code>io.to(room)</code> to include everyone. To notify a specific user from anywhere in your REST code, for example after a report is published, emit to their personal room with <code>io.to(`user:${id}`).emit(...)</code>.</p>
+
+<h2 id="react-socket-provider">One connection in React with a context and hook</h2>
+<p>In React, the usual bug is creating a socket inside a component. Every re-render or remount opens a new connection, and listeners pile up so each message shows up two or three times. The fix is to create one socket for the session in a provider, and expose a small hook for subscribing to events.</p>
+<pre><code class="language-tsx">// SocketProvider.tsx
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { io, type Socket } from 'socket.io-client';
+
+const SocketContext = createContext&lt;Socket | null&gt;(null);
+
+export function SocketProvider({ token, children }: { token: string; children: ReactNode }) {
+  const [socket, setSocket] = useState&lt;Socket | null&gt;(null);
+
+  useEffect(() =&gt; {
+    const s = io(import.meta.env.VITE_API_URL, {
+      auth: { token },
+      withCredentials: true,
+    });
+    setSocket(s);
+    return () =&gt; {
+      s.disconnect();
+    };
+  }, [token]);
+
+  return &lt;SocketContext.Provider value={socket}&gt;{children}&lt;/SocketContext.Provider&gt;;
+}
+
+export function useSocket() {
+  return useContext(SocketContext);
+}
+
+export function useSocketEvent&lt;T&gt;(event: string, handler: (payload: T) =&gt; void) {
+  const socket = useSocket();
+  useEffect(() =&gt; {
+    if (!socket) return;
+    socket.on(event, handler);
+    return () =&gt; {
+      socket.off(event, handler);
+    };
+  }, [socket, event, handler]);
+}
+</code></pre>
+<p>A few points about this design:</p>
+<ul>
+<li>The socket is created in <code>useEffect</code>, not during render, so React Strict Mode's double-invoke in development opens and closes a connection cleanly instead of leaking one.</li>
+<li>When the token changes (login, logout, refresh), the effect tears down the old connection and opens a new one with fresh credentials.</li>
+<li><code>socket.off(event, handler)</code> removes only that handler. Calling <code>socket.off(event)</code> without a handler removes every listener for the event, including ones registered by other components.</li>
+<li>Wrap handlers passed to <code>useSocketEvent</code> in <code>useCallback</code>. Otherwise the effect re-subscribes on every render. It still works, but it is wasted churn.</li>
+</ul>
+<p>If you use Next.js, put the provider in a client component (<code>'use client'</code>) and mount it inside the authenticated layout, so pages that do not need sockets never open a connection.</p>
+
+<h2 id="reconnection-and-missed-messages">Reconnection and missed messages</h2>
+<p>The Socket.io client reconnects automatically with exponential backoff. What it does not do by default is replay events that were emitted while the client was offline. Those events are simply gone. A user whose laptop slept through a meeting will come back to a chat that looks complete but is missing messages.</p>
+<p>My rule is simple: <strong>the socket is a notification channel, and REST is the source of truth.</strong> After every reconnect, re-join rooms and fetch whatever changed since the last message you have.</p>
+<pre><code class="language-tsx">// useConversation.ts (simplified)
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSocket, useSocketEvent } from './SocketProvider';
+
+export function useConversation(conversationId: string) {
+  const socket = useSocket();
+  const [messages, setMessages] = useState&lt;Message[]&gt;([]);
+  const lastSeen = useRef&lt;string | null&gt;(null);
+
+  const sync = useCallback(async () =&gt; {
+    const since = lastSeen.current ? `?after=${lastSeen.current}` : '';
+    const res = await fetch(`/api/conversations/${conversationId}/messages${since}`);
+    const missed: Message[] = await res.json();
+    if (missed.length) {
+      lastSeen.current = missed[missed.length - 1].id;
+      setMessages((prev) =&gt; mergeById(prev, missed));
+    }
+  }, [conversationId]);
+
+  useEffect(() =&gt; {
+    if (!socket) return;
+    const onConnect = () =&gt; {
+      socket.emit('conversation:join', conversationId, () =&gt; sync());
+    };
+    socket.on('connect', onConnect);
+    if (socket.connected) onConnect();
+    return () =&gt; {
+      socket.off('connect', onConnect);
+    };
+  }, [socket, conversationId, sync]);
+
+  useSocketEvent&lt;Message&gt;('message:new', useCallback((m) =&gt; {
+    if (m.conversationId !== conversationId) return;
+    lastSeen.current = m.id;
+    setMessages((prev) =&gt; mergeById(prev, [m]));
+  }, [conversationId]));
+
+  return messages;
+}
+</code></pre>
+<p>The <code>connect</code> event fires on the first connection and on every reconnection, so it is the right hook for "join and catch up". Room membership is per socket on the server, so after a reconnect the new socket has no rooms until you join again. <code>mergeById</code> de-duplicates, because a message can arrive both from the history fetch and from a live event during the same window.</p>
+<aside class="callout tip">Socket.io 4.6+ has a <code>connectionStateRecovery</code> server option that restores rooms and buffered events after a short disconnect. It is useful, but it only covers brief gaps, and not every adapter supports it. I treat it as an optimisation and keep the REST catch-up path anyway.</aside>
+
+<h2 id="scaling-past-one-server">Scaling past one server</h2>
+<p>With a single Node.js process, <code>io.to(room).emit()</code> reaches every socket in the room because they all live in that process's memory. As soon as you run two instances behind a load balancer, a user on instance A will not see messages emitted on instance B. Two changes fix this.</p>
+<h3 id="redis-adapter">The Redis adapter</h3>
+<p>An adapter forwards broadcasts between instances. The Redis adapter uses Redis pub/sub, so every <code>emit</code> to a room is published and each instance delivers it to its own local sockets.</p>
+<pre><code class="language-js">import { createClient } from 'redis';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { io } from './server.js';
+
+const pubClient = createClient({ url: process.env.REDIS_URL });
+const subClient = pubClient.duplicate();
+
+await Promise.all([pubClient.connect(), subClient.connect()]);
+io.adapter(createAdapter(pubClient, subClient));
+</code></pre>
+<p>The handler code does not change. That is the main benefit: you write room logic once and it works across any number of instances. If you need connection state recovery across nodes, look at the Redis Streams adapter instead, since the classic pub/sub adapter does not persist events.</p>
+<h3 id="sticky-sessions">Sticky sessions</h3>
+<p>Socket.io starts with HTTP long-polling and then upgrades to WebSocket. During polling, a single session makes several HTTP requests, and they must all reach the same instance. If the load balancer spreads them around, you get errors like "Session ID unknown" and constant reconnects.</p>
+<p>You have two options:</p>
+<ul>
+<li>Enable sticky sessions on the load balancer (cookie-based stickiness on an AWS Application Load Balancer, or session affinity on a Kubernetes ingress).</li>
+<li>Skip polling entirely with <code>transports: ['websocket']</code> on the client. A WebSocket is one long-lived connection, so stickiness is not needed. The trade-off is no fallback for networks that block WebSocket, which is rare today but still happens on some corporate proxies.</li>
+</ul>
+<p>Also check your proxy timeouts. Load balancers close idle connections, and Socket.io's heartbeat (<code>pingInterval</code>, 25 seconds by default) needs to be shorter than the proxy's idle timeout.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Attach Socket.io to the same HTTP server as Express and set a strict CORS origin.</li>
+<li>Authenticate once in <code>io.use()</code> using the <code>auth</code> payload, and store the user on <code>socket.data</code>.</li>
+<li>Use a personal room per user and a room per conversation; only join after an authorization check.</li>
+<li>Persist before you broadcast, and use acknowledgements with a client id so retries are safe.</li>
+<li>Create one socket per session in a React provider and always remove listeners in <code>useEffect</code> cleanup.</li>
+<li>Treat the socket as a hint. After every reconnect, re-join rooms and fetch missed data over REST.</li>
+<li>To scale out, add the Redis adapter and either sticky sessions or WebSocket-only transport.</li>
+</ul>
+        <section class="article-end">
+          <div class="share">
+            <span class="muted">Share this article</span>
+            <a class="icon-btn" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Frealtime-socketio-react.html" target="_blank" rel="noopener" aria-label="Share on LinkedIn"><i class='bx bxl-linkedin'></i></a>
+            <a class="icon-btn" href="https://twitter.com/intent/tweet?text=Real-time%20Features%20with%20Socket.io%20and%20React&amp;url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Frealtime-socketio-react.html" target="_blank" rel="noopener" aria-label="Share on X"><i class='bx bxl-twitter'></i></a>
+            <button class="icon-btn copy-link" data-url="https://dilipsanap.com/articles/realtime-socketio-react.html" aria-label="Copy link"><i class='bx bx-link'></i></button>
+          </div>
+          <div class="author-box">
+            <img src="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg" alt="Dilip Sanap" width="64" height="64" loading="lazy">
+            <div>
+              <strong>Dilip Sanap</strong>
+              <p class="muted">Senior Software Engineer at SecurityBoat. I build secure web platforms with Node.js, Next.js, GraphQL and PostgreSQL, and bring LLMs and AI agents into real products.</p>
+              <a href="../index.html#contact">Get in touch <i class='bx bx-right-arrow-alt'></i></a>
+            </div>
+          </div>
+          <nav class="pager" aria-label="More articles"><a class="pager-prev" href="./optimizing-react-for-production.html"><span class="muted">&larr; Newer</span><strong>Optimizing React Applications for Production</strong></a><a class="pager-next" href="./postgresql-vs-mongodb.html"><span class="muted">Older &rarr;</span><strong>PostgreSQL vs MongoDB: Choosing the Right Database</strong></a></nav>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/dockerfile.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/graphql.min.js" defer></script>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

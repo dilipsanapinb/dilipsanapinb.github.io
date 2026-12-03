@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deploying Node.js Applications with Docker and AWS | Dilip Sanap</title>
+  <meta name="description" content="From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/deploy-nodejs-docker-aws.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Deploying Node.js Applications with Docker and AWS | Dilip Sanap">
+  <meta property="og:description" content="From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/deploy-nodejs-docker-aws.html">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Deploying Node.js Applications with Docker and AWS","description":"From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.","datePublished":"2024-07-25","author":{"@type":"Person","name":"Dilip Sanap","url":"https://dilipsanap.com"},"mainEntityOfPage":"https://dilipsanap.com/articles/deploy-nodejs-docker-aws.html","keywords":"Docker, AWS, Node.js, DevOps"}</script>
+</head>
+<body class="article-page">
+  <div class="read-progress" aria-hidden="true"><span></span></div>
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./index.html"><i class='bx bx-book-open'></i> <span>All articles</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="article-hero">
+      <div class="article-hero-cover" style="--h:205" aria-hidden="true"><i class='bx bxl-docker'></i></div>
+      <div class="container article-hero-inner">
+        <a class="back-link" href="../index.html#articles"><i class='bx bx-left-arrow-alt'></i> Back to portfolio</a>
+        <div class="tags"><span>Docker</span><span>AWS</span><span>Node.js</span><span>DevOps</span></div>
+        <h1>Deploying Node.js Applications with Docker and AWS</h1>
+        <p class="article-lede">From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.</p>
+        <p class="article-meta"><span class="byline"><span class="logo-mark">DS</span> Dilip Sanap</span> &middot; <time datetime="2024-07-25">25 July 2024</time> &middot; 9 min read</p>
+      </div>
+    </section>
+    <div class="container article-layout">
+      <aside class="article-toc">
+        <details open>
+          <summary>On this page</summary>
+          <ol><li class="toc-h2"><a href="#lean-dockerfile">A lean, multi-stage Dockerfile</a></li><li class="toc-h2"><a href="#configuration-and-secrets">Configuration and secrets</a></li><li class="toc-h2"><a href="#graceful-shutdown-and-health">Graceful shutdown and health checks</a></li><li class="toc-h2"><a href="#push-to-ecr">Building and pushing to Amazon ECR</a></li><li class="toc-h2"><a href="#ecs-fargate-or-ec2">Running on ECS: Fargate or EC2</a></li><li class="toc-h3"><a href="#logs-in-cloudwatch">Logs in CloudWatch</a></li><li class="toc-h2"><a href="#when-kubernetes">When Kubernetes makes sense instead</a></li><li class="toc-h2"><a href="#takeaways">Key takeaways</a></li></ol>
+        </details>
+      </aside>
+      <article class="prose">
+<p>Getting a Node.js service running in a container takes ten minutes. Getting it to run well in production takes more care: a small image that does not run as root, secrets that never end up in a layer, a process that shuts down cleanly when the platform asks, and logs you can actually find at 2 a.m.</p>
+<p>I containerise services with Docker and deploy them to AWS and Kubernetes as part of my day job, including Node.js APIs and a Playwright-based PDF service. This article is the checklist I follow for a typical Node.js API: the Dockerfile, configuration and secrets, graceful shutdown and health checks, pushing to Amazon ECR, running on ECS, logging to CloudWatch, and when Kubernetes is worth it.</p>
+
+<h2 id="lean-dockerfile">A lean, multi-stage Dockerfile</h2>
+<p>A multi-stage build lets you compile with all your dev dependencies, then copy only what you need into a clean runtime image. The result is smaller, faster to pull and has a smaller attack surface.</p>
+<pre><code class="language-dockerfile"># syntax=docker/dockerfile:1
+
+# ---- build stage ----
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+# ---- runtime stage ----
+FROM node:20-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev &amp;&amp; npm cache clean --force
+
+COPY --from=build /app/dist ./dist
+
+USER node
+EXPOSE 3000
+CMD ["node", "dist/server.js"]
+</code></pre>
+<p>Why each line matters:</p>
+<ul>
+<li><strong>Copy the lockfile before the source.</strong> Docker caches layers. If only your code changed, the <code>npm ci</code> layer is reused and builds take seconds.</li>
+<li><strong><code>npm ci</code>, not <code>npm install</code>.</strong> It installs exactly what the lockfile says and fails if the lockfile and <code>package.json</code> disagree. Reproducible builds matter.</li>
+<li><strong><code>--omit=dev</code> in the runtime stage.</strong> TypeScript, test runners and linters do not belong in production.</li>
+<li><strong><code>USER node</code>.</strong> The official Node images ship with an unprivileged <code>node</code> user. If someone finds a remote code execution bug in your app, they should not be root inside the container.</li>
+<li><strong><code>CMD ["node", ...]</code> in exec form.</strong> Do not use <code>npm start</code> as the command. npm does not reliably forward <code>SIGTERM</code> to your process, which breaks graceful shutdown.</li>
+</ul>
+<p>Alpine is small but uses musl instead of glibc. Most pure-JavaScript apps do not care. If you depend on native modules or on a headless browser, as a Playwright PDF service does, use <code>node:20-bookworm-slim</code> or Playwright's own base image instead; fighting musl compatibility is not worth the saved megabytes.</p>
+<p>Always add a <code>.dockerignore</code>. Without it, <code>COPY</code> sends your local <code>node_modules</code>, git history and, worst of all, your <code>.env</code> file into the build context.</p>
+<pre><code class="language-bash"># .dockerignore
+node_modules
+dist
+.git
+.env
+.env.*
+*.log
+coverage
+Dockerfile
+docker-compose*.yml
+</code></pre>
+
+<h2 id="configuration-and-secrets">Configuration and secrets</h2>
+<p>The same image should run in staging and production. Everything that differs between environments comes from environment variables at runtime: database URLs, API keys, feature flags, log level.</p>
+<p>The rule for secrets is strict: <strong>never bake them into the image.</strong> Not in an <code>ENV</code> line, not in a copied file, not as a build arg. Image layers are easy to inspect with <code>docker history</code>, and images get pushed to registries, cached on build machines and shared with people who should never see production credentials.</p>
+<p>On AWS you have two good stores:</p>
+<ul>
+<li><strong>AWS Secrets Manager</strong> for credentials that need rotation, such as database passwords. It supports automatic rotation.</li>
+<li><strong>SSM Parameter Store</strong> for configuration and simpler secrets, using <code>SecureString</code> parameters encrypted with KMS. It is cheaper for many small values.</li>
+</ul>
+<p>The simplest integration on ECS is to let the platform inject them as environment variables using the <code>secrets</code> field of the task definition (shown later). Your code just reads <code>process.env.DB_PASSWORD</code>, and the task execution role needs permission to read those specific secrets. If you need to fetch a secret at runtime instead, for example to pick up a rotated value without restarting, use the SDK:</p>
+<pre><code class="language-js">import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
+
+const client = new SecretsManagerClient({}); // region and credentials come from the task role
+
+export async function getDbCredentials() {
+  const res = await client.send(
+    new GetSecretValueCommand({ SecretId: process.env.DB_SECRET_ID })
+  );
+  return JSON.parse(res.SecretString);
+}
+</code></pre>
+<p>Validate configuration at startup and exit with a clear message if something is missing. A container that crashes immediately with "DATABASE_URL is not set" is much easier to debug than one that starts and fails on the first request.</p>
+
+<h2 id="graceful-shutdown-and-health">Graceful shutdown and health checks</h2>
+<p>Containers are stopped all the time: deployments, scaling in, host maintenance. On ECS, the agent sends <code>SIGTERM</code>, waits for the stop timeout (30 seconds by default), then sends <code>SIGKILL</code>. Kubernetes behaves the same way with its termination grace period. If your app ignores <code>SIGTERM</code>, every deployment cuts off in-flight requests.</p>
+<pre><code class="language-js">// server.js
+import express from 'express';
+import { db } from './db.js';
+
+const app = express();
+let shuttingDown = false;
+
+app.get('/health', async (req, res) =&gt; {
+  if (shuttingDown) return res.status(503).json({ status: 'shutting-down' });
+  try {
+    await db.ping();
+    res.json({ status: 'ok' });
+  } catch {
+    res.status(503).json({ status: 'db-unavailable' });
+  }
+});
+
+const server = app.listen(process.env.PORT ?? 3000);
+
+async function shutdown(signal) {
+  console.log(JSON.stringify({ level: 'info', msg: 'shutdown', signal }));
+  shuttingDown = true;
+  server.close(async () =&gt; {
+    await db.close();
+    process.exit(0);
+  });
+  server.closeIdleConnections();
+  setTimeout(() =&gt; process.exit(1), 25_000).unref();
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+</code></pre>
+<p>The sequence: mark the app as shutting down so the health check fails, stop accepting new connections, let in-flight requests finish, close the database pool, exit. <code>closeIdleConnections()</code> drops keep-alive sockets that would otherwise hold <code>server.close()</code> open. The hard timeout is just under the platform's limit, so you exit on your own terms.</p>
+<p>Keep health checks cheap. A liveness check that runs a heavy query every few seconds becomes its own load problem. Some teams split it into a liveness endpoint (is the process alive?) and a readiness endpoint (can it serve traffic right now?). Kubernetes models this split directly; on ECS the load balancer target group health check plays the readiness role.</p>
+<aside class="callout warn">Be careful about failing the health check when a dependency is down. If the database has an outage and every container reports unhealthy, the orchestrator will keep killing and replacing healthy app containers, which makes recovery slower. Many teams only check the process itself for liveness and leave dependency checks to readiness.</aside>
+
+<h2 id="push-to-ecr">Building and pushing to Amazon ECR</h2>
+<p>Amazon Elastic Container Registry is the natural registry for ECS and EKS. IAM controls access, and it can scan images for known vulnerabilities on push.</p>
+<pre><code class="language-bash">AWS_REGION=ap-south-1
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+REGISTRY=$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+TAG=$(git rev-parse --short HEAD)
+
+# one-time
+aws ecr create-repository --repository-name orders-api \
+  --image-scanning-configuration scanOnPush=true --region $AWS_REGION
+
+# log Docker in to ECR (token is valid for 12 hours)
+aws ecr get-login-password --region $AWS_REGION \
+  | docker login --username AWS --password-stdin $REGISTRY
+
+docker build --platform linux/amd64 -t orders-api:$TAG .
+docker tag orders-api:$TAG $REGISTRY/orders-api:$TAG
+docker push $REGISTRY/orders-api:$TAG
+</code></pre>
+<p>Tag images with the git commit, not just <code>latest</code>. An immutable tag tells you exactly what code is running and makes rollback a one-line change. You can enforce this with tag immutability on the repository. The <code>--platform</code> flag matters if you build on an Apple Silicon laptop and run on x86 instances; otherwise the container fails with an "exec format error". (If you run on Graviton, build for <code>linux/arm64</code> instead.) In practice this script runs in CI, not on a laptop.</p>
+
+<h2 id="ecs-fargate-or-ec2">Running on ECS: Fargate or EC2</h2>
+<p>ECS gives you two launch types:</p>
+<ul>
+<li><strong>Fargate</strong>: AWS runs the servers. You declare CPU and memory per task and pay for that. No instances to patch or scale. This is my default for stateless APIs.</li>
+<li><strong>EC2</strong>: you run a cluster of instances that ECS places tasks on. More work, but cheaper at steady high utilisation, and needed for things Fargate does not offer, such as GPUs or specific instance types.</li>
+</ul>
+<p>A minimal Fargate task definition looks like this:</p>
+<pre><code class="language-json">{
+  "family": "orders-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/ordersApiExecutionRole",
+  "taskRoleArn": "arn:aws:iam::123456789012:role/ordersApiTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "123456789012.dkr.ecr.ap-south-1.amazonaws.com/orders-api:3f9c2ab",
+      "essential": true,
+      "portMappings": [{ "containerPort": 3000, "protocol": "tcp" }],
+      "environment": [{ "name": "LOG_LEVEL", "value": "info" }],
+      "secrets": [
+        {
+          "name": "DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-south-1:123456789012:secret:orders/db-AbCdEf"
+        },
+        {
+          "name": "JWT_SECRET",
+          "valueFrom": "arn:aws:ssm:ap-south-1:123456789012:parameter/orders/jwt-secret"
+        }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "wget -qO- http://localhost:3000/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 15
+      },
+      "stopTimeout": 30,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/orders-api",
+          "awslogs-region": "ap-south-1",
+          "awslogs-stream-prefix": "api"
+        }
+      }
+    }
+  ]
+}
+</code></pre>
+<p>Two roles are easy to mix up. The <strong>execution role</strong> is used by ECS itself to pull the image, read the secrets listed above and write logs. The <strong>task role</strong> is what your application code runs as when it calls AWS APIs, such as S3 or Secrets Manager from the SDK. Give each only what it needs. The account ids and ARNs above are placeholders.</p>
+<p>You then create an ECS service that keeps the desired number of tasks running behind an Application Load Balancer. When a service stops a task, ECS first deregisters it from the target group and waits for the deregistration delay to drain connections, and only then sends <code>SIGTERM</code>. The default delay is 300 seconds, which makes every deployment slow. For a typical API with short requests, a much lower value is usually enough.</p>
+
+<h3 id="logs-in-cloudwatch">Logs in CloudWatch</h3>
+<p>With the <code>awslogs</code> driver, anything your app writes to stdout and stderr ends up in CloudWatch Logs. Do not write log files inside the container: they disappear with it, and they fill the container's ephemeral storage.</p>
+<p>Log in JSON, one object per line. CloudWatch Logs Insights can then filter and aggregate on fields without regex. Libraries like pino do this with very little overhead. Include a request id in every line so you can follow one request through the system, and never log tokens, passwords or full request bodies that may contain personal data.</p>
+<p>Set a retention period on the log group. The default is to keep logs forever, which quietly becomes a real cost. Add a few metric filters or alarms on error rates so problems reach you before users report them.</p>
+
+<h2 id="when-kubernetes">When Kubernetes makes sense instead</h2>
+<p>I also deploy to Kubernetes, and it is a good platform, but it is more platform than most single products need. ECS on Fargate gets a handful of services into production with very little to operate.</p>
+<p>Kubernetes starts to pay off when you have many services and teams that benefit from one consistent deployment model, when you need its ecosystem (operators, service meshes, custom autoscaling), when you want portability across clouds or on-premises, or when you already have people who know how to run it. On AWS, EKS removes the control plane work, but you still own upgrades, add-ons and cluster security. Everything in this article carries over: the same image, the same environment-based config, the same <code>SIGTERM</code> handling and health endpoints.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Use a multi-stage build, <code>npm ci --omit=dev</code>, a non-root <code>USER</code> and a <code>.dockerignore</code>.</li>
+<li>Start the process with <code>node</code> directly so it receives <code>SIGTERM</code>, and shut down gracefully within the platform's timeout.</li>
+<li>Keep secrets in Secrets Manager or Parameter Store and inject them at runtime; never bake them into the image.</li>
+<li>Tag images with the commit hash and push to ECR from CI.</li>
+<li>Fargate is the low-effort default; EC2 when cost or hardware needs justify it.</li>
+<li>Log structured JSON to stdout, and set retention on CloudWatch log groups.</li>
+<li>Move to Kubernetes when the number of services and teams justifies running a platform.</li>
+</ul>
+        <section class="article-end">
+          <div class="share">
+            <span class="muted">Share this article</span>
+            <a class="icon-btn" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fdeploy-nodejs-docker-aws.html" target="_blank" rel="noopener" aria-label="Share on LinkedIn"><i class='bx bxl-linkedin'></i></a>
+            <a class="icon-btn" href="https://twitter.com/intent/tweet?text=Deploying%20Node.js%20Applications%20with%20Docker%20and%20AWS&amp;url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fdeploy-nodejs-docker-aws.html" target="_blank" rel="noopener" aria-label="Share on X"><i class='bx bxl-twitter'></i></a>
+            <button class="icon-btn copy-link" data-url="https://dilipsanap.com/articles/deploy-nodejs-docker-aws.html" aria-label="Copy link"><i class='bx bx-link'></i></button>
+          </div>
+          <div class="author-box">
+            <img src="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg" alt="Dilip Sanap" width="64" height="64" loading="lazy">
+            <div>
+              <strong>Dilip Sanap</strong>
+              <p class="muted">Senior Software Engineer at SecurityBoat. I build secure web platforms with Node.js, Next.js, GraphQL and PostgreSQL, and bring LLMs and AI agents into real products.</p>
+              <a href="../index.html#contact">Get in touch <i class='bx bx-right-arrow-alt'></i></a>
+            </div>
+          </div>
+          <nav class="pager" aria-label="More articles"><a class="pager-prev" href="./postgresql-vs-mongodb.html"><span class="muted">&larr; Newer</span><strong>PostgreSQL vs MongoDB: Choosing the Right Database</strong></a><span></span></nav>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/dockerfile.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/graphql.min.js" defer></script>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PostgreSQL vs MongoDB: Choosing the Right Database | Dilip Sanap</title>
+  <meta name="description" content="Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/postgresql-vs-mongodb.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="PostgreSQL vs MongoDB: Choosing the Right Database | Dilip Sanap">
+  <meta property="og:description" content="Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/postgresql-vs-mongodb.html">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"PostgreSQL vs MongoDB: Choosing the Right Database","description":"Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.","datePublished":"2024-08-14","author":{"@type":"Person","name":"Dilip Sanap","url":"https://dilipsanap.com"},"mainEntityOfPage":"https://dilipsanap.com/articles/postgresql-vs-mongodb.html","keywords":"PostgreSQL, MongoDB, Databases"}</script>
+</head>
+<body class="article-page">
+  <div class="read-progress" aria-hidden="true"><span></span></div>
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./index.html"><i class='bx bx-book-open'></i> <span>All articles</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="article-hero">
+      <div class="article-hero-cover" style="--h:220" aria-hidden="true"><i class='bx bx-git-compare'></i></div>
+      <div class="container article-hero-inner">
+        <a class="back-link" href="../index.html#articles"><i class='bx bx-left-arrow-alt'></i> Back to portfolio</a>
+        <div class="tags"><span>PostgreSQL</span><span>MongoDB</span><span>Databases</span></div>
+        <h1>PostgreSQL vs MongoDB: Choosing the Right Database</h1>
+        <p class="article-lede">Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.</p>
+        <p class="article-meta"><span class="byline"><span class="logo-mark">DS</span> Dilip Sanap</span> &middot; <time datetime="2024-08-14">14 August 2024</time> &middot; 8 min read</p>
+      </div>
+    </section>
+    <div class="container article-layout">
+      <aside class="article-toc">
+        <details open>
+          <summary>On this page</summary>
+          <ol><li class="toc-h2"><a href="#data-shape-and-relationships">Data shape and relationships</a></li><li class="toc-h2"><a href="#same-feature-both-ways">The same feature modelled both ways</a></li><li class="toc-h3"><a href="#postgresql-model">PostgreSQL model</a></li><li class="toc-h3"><a href="#mongodb-model">MongoDB model</a></li><li class="toc-h2"><a href="#integrity">Integrity: schemas and transactions</a></li><li class="toc-h3"><a href="#schema-enforcement">Schema enforcement: constraints vs validation</a></li><li class="toc-h3"><a href="#transactions-and-consistency">Transactions and consistency</a></li><li class="toc-h2"><a href="#query-patterns-and-indexing">Query patterns and indexing</a></li><li class="toc-h3"><a href="#jsonb-middle-ground">JSONB as a middle ground</a></li><li class="toc-h2"><a href="#operations-and-scaling">Operations and scaling</a></li><li class="toc-h2"><a href="#choosing">Choosing between them</a></li><li class="toc-h3"><a href="#comparison-table">Comparison at a glance</a></li><li class="toc-h3"><a href="#decision-checklist">A short decision checklist</a></li><li class="toc-h2"><a href="#takeaways">Key takeaways</a></li></ol>
+        </details>
+      </aside>
+      <article class="prose">
+<p>"Should we use PostgreSQL or MongoDB?" usually gets answered by habit or by whatever the last tutorial used. Both are mature, fast and well supported, so the choice rarely breaks a project on day one. It shows up later, in how hard it is to keep data consistent, to add a new report, or to change the model when the product changes.</p>
+<p>I have shipped products on both. A penetration-testing-as-a-service platform I worked on runs on MongoDB with Express, and a bug bounty platform runs a GraphQL API over PostgreSQL. This article compares them on the things that actually drove those decisions: data shape, schema enforcement, transactions, query patterns, indexing and operations. I will model the same small feature in both, and finish with a checklist you can use on your next project.</p>
+
+<h2 id="data-shape-and-relationships">Data shape and relationships</h2>
+<p>Start with the shape of your data and how it is read, not with performance benchmarks.</p>
+<p><strong>PostgreSQL</strong> is relational. You split data into tables, connect them with foreign keys, and join them at query time. This works well when entities are shared and referenced from many places. In a bug bounty platform, a researcher submits reports to many programs, a program belongs to an organisation, and reports are triaged by several users. Those are many-to-many relationships, and they are queried from every direction.</p>
+<p><strong>MongoDB</strong> stores documents. Data that is read together can live together in one document, including nested arrays and sub-objects. This works well when an entity is mostly self-contained. A pentest report is a good example: a document with sections, findings, rich text and metadata that is loaded and edited as a unit.</p>
+<p>A useful question is: <em>"When I read this thing, what else do I almost always read with it, and is that data owned by it or shared?"</em> Owned and read together points toward embedding. Shared and read from many angles points toward normalisation and joins.</p>
+
+<h2 id="same-feature-both-ways">The same feature modelled both ways</h2>
+<p>Take a simple feature: a security report that has many findings, each with a severity and status. We want to list open critical and high findings for a report.</p>
+<h3 id="postgresql-model">PostgreSQL model</h3>
+<pre><code class="language-sql">CREATE TYPE severity AS ENUM ('info', 'low', 'medium', 'high', 'critical');
+
+CREATE TABLE reports (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title       text NOT NULL,
+  program_id  uuid NOT NULL REFERENCES programs(id),
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE findings (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id   uuid NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  title       text NOT NULL CHECK (length(title) &gt; 0),
+  severity    severity NOT NULL,
+  status      text NOT NULL DEFAULT 'open'
+              CHECK (status IN ('open', 'fixed', 'accepted')),
+  details     jsonb NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX findings_report_status_idx ON findings (report_id, status);
+
+-- Open critical/high findings with the report title
+SELECT r.title AS report, f.title, f.severity
+FROM findings f
+JOIN reports r ON r.id = f.report_id
+WHERE f.report_id = $1
+  AND f.status = 'open'
+  AND f.severity IN ('high', 'critical')
+ORDER BY f.severity DESC;
+</code></pre>
+<p>The database itself guarantees that every finding points to a real report, that severity is one of five values, and that deleting a report removes its findings. Because <code>severity</code> is an enum, <code>ORDER BY severity DESC</code> sorts by declaration order, so critical comes first.</p>
+<h3 id="mongodb-model">MongoDB model</h3>
+<pre><code class="language-js">// One document per report, findings embedded
+{
+  _id: ObjectId('...'),
+  title: 'External network assessment',
+  programId: ObjectId('...'),
+  createdAt: ISODate('2025-01-10T09:00:00Z'),
+  findings: [
+    { _id: ObjectId('...'), title: 'Exposed admin panel', severity: 'critical', status: 'open' },
+    { _id: ObjectId('...'), title: 'Verbose errors',      severity: 'low',      status: 'fixed' }
+  ]
+}
+
+// Open critical/high findings for one report
+const severities = ['high', 'critical'];
+const report = await db.collection('reports').findOne(
+  { _id: reportId },
+  {
+    projection: {
+      title: 1,
+      findings: {
+        $filter: {
+          input: '$findings',
+          as: 'f',
+          cond: {
+            $and: [
+              { $eq: ['$$f.status', 'open'] },
+              { $in: ['$$f.severity', severities] }
+            ]
+          }
+        }
+      }
+    }
+  }
+);
+</code></pre>
+<p>One read returns the report and its relevant findings, with no join. That is the real strength of the document model. The cost is that nothing stops a finding from having <code>severity: 'Critcal'</code> unless you add validation, and if findings ever need to be queried across all reports (for example, "all open criticals for an organisation"), you either scan many documents or move findings into their own collection.</p>
+<aside class="callout tip">Embedding is right when the child array is bounded and owned by the parent. If it can grow without limit, such as comments or audit events, put it in its own collection. MongoDB documents have a 16 MB size limit, and large arrays make every update to the document more expensive.</aside>
+
+<h2 id="integrity">Integrity: schemas and transactions</h2>
+<h3 id="schema-enforcement">Schema enforcement: constraints vs validation</h3>
+<p>A common myth is that MongoDB is "schemaless" and PostgreSQL is "rigid". In practice both let you enforce rules; they just differ in default and depth.</p>
+<p>PostgreSQL enforces types, <code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code> and foreign keys on every write, always. A bug in one service cannot insert a finding for a report that does not exist. Schema changes go through migrations, which is extra work, but it also gives you a reviewed history of how the model evolved.</p>
+<p>MongoDB supports <code>$jsonSchema</code> validation per collection:</p>
+<pre><code class="language-js">await db.command({
+  collMod: 'reports',
+  validator: {
+    $jsonSchema: {
+      bsonType: 'object',
+      required: ['title', 'programId', 'findings'],
+      properties: {
+        title: { bsonType: 'string', minLength: 1 },
+        findings: {
+          bsonType: 'array',
+          items: {
+            bsonType: 'object',
+            required: ['title', 'severity', 'status'],
+            properties: {
+              severity: { enum: ['info', 'low', 'medium', 'high', 'critical'] },
+              status: { enum: ['open', 'fixed', 'accepted'] }
+            }
+          }
+        }
+      }
+    }
+  },
+  validationLevel: 'strict'
+});
+</code></pre>
+<p>This covers types, required fields and enums. What it cannot do is check references across collections; there are no foreign keys. Most Node.js teams also add Mongoose schemas, which validate in the application. That helps, but application validation is bypassed by scripts, migrations and other services that write to the same database. If several services share a database, enforce what matters in the database itself.</p>
+
+<h3 id="transactions-and-consistency">Transactions and consistency</h3>
+<p>PostgreSQL has had full ACID transactions across any number of tables for decades. You can update a report, insert an audit row and change a payout status atomically, and the defaults are sensible.</p>
+<p>MongoDB has supported multi-document transactions on replica sets since 4.0. They work, but the design intent is different: a single-document write is already atomic, so a well-modelled document often needs no transaction at all. Updating a report and its embedded findings is one atomic operation. Multi-document transactions add latency, have a default 60-second runtime limit, and need a replica set even in development.</p>
+<p>My practical rule: if your core workflows naturally touch several independent entities that must change together (money, permissions, state machines that span records), PostgreSQL makes that the easy path. If most writes affect one aggregate, MongoDB's document atomicity is enough and simpler.</p>
+<aside class="callout warn">In MongoDB, pass the <code>session</code> to every operation inside a transaction. An operation that forgets <code>{ session }</code> runs outside the transaction and will not roll back. This is an easy mistake in larger codebases.</aside>
+
+<h2 id="query-patterns-and-indexing">Query patterns and indexing</h2>
+<p>PostgreSQL shines at ad hoc queries. Joins, aggregates, window functions and CTEs let you answer new questions without changing the model. When product asks for "median time to triage per program per month", it is one SQL query.</p>
+<p>MongoDB answers the questions you designed for very efficiently. For new questions you use the aggregation pipeline, and for cross-collection data you use <code>$lookup</code>. <code>$lookup</code> is a real left outer join and is fine for moderate data, but if you find yourself chaining several of them on hot paths, the data is relational and the model is fighting you.</p>
+<p>Indexing is similar in concept on both: B-tree indexes, compound indexes where field order matters, unique indexes and partial indexes. Some differences worth knowing:</p>
+<ul>
+<li>MongoDB multikey indexes index every element of an array automatically, which makes queries on embedded arrays fast.</li>
+<li>PostgreSQL has GIN indexes for <code>jsonb</code>, arrays and full-text search, and supports expression indexes such as <code>lower(email)</code>.</li>
+<li>Both have an explain tool (<code>EXPLAIN ANALYZE</code> and <code>.explain('executionStats')</code>). Use them before adding indexes, not after an outage.</li>
+</ul>
+
+<h3 id="jsonb-middle-ground">JSONB as a middle ground</h3>
+<p>PostgreSQL's <code>jsonb</code> type lets you keep flexible, semi-structured data inside a relational schema. In the model above, <code>findings.details</code> can hold tool-specific output whose shape varies, while the fields you filter and join on stay as typed columns.</p>
+<pre><code class="language-sql">CREATE INDEX findings_details_gin ON findings USING gin (details jsonb_path_ops);
+
+-- Findings whose details mention a given CWE
+SELECT id, title
+FROM findings
+WHERE details @&gt; '{"cwe": "CWE-79"}';
+</code></pre>
+<p>This covers a large share of the cases where teams reach for MongoDB "because the data is flexible". The trade-off: <code>jsonb</code> updates rewrite the whole value, there is no per-field validation unless you add <code>CHECK</code> constraints, and very deep document workloads are still more natural in MongoDB.</p>
+
+<h2 id="operations-and-scaling">Operations and scaling</h2>
+<p>Both run well as managed services (Amazon RDS or Aurora for PostgreSQL, MongoDB Atlas for MongoDB), which removes most of the backup and patching burden.</p>
+<p>PostgreSQL scales vertically very far, and read replicas handle read-heavy loads. Horizontal write scaling needs partitioning plus an extension or application-level sharding. Connection count is a real constraint: each connection is a process, so use a pool and consider PgBouncer once you run many Node.js instances.</p>
+<p>MongoDB was designed with built-in sharding, so horizontal write scaling is a first-class feature. Picking a good shard key is critical and hard to change later. Replica sets give automatic failover out of the box.</p>
+<p>Honestly, most applications never reach the point where this difference decides anything. Choose for the data model first.</p>
+
+<h2 id="choosing">Choosing between them</h2>
+<h3 id="comparison-table">Comparison at a glance</h3>
+<table>
+<thead>
+<tr><th>Concern</th><th>PostgreSQL</th><th>MongoDB</th></tr>
+</thead>
+<tbody>
+<tr><td>Data model</td><td>Tables, rows, foreign keys</td><td>Documents with nested data</td></tr>
+<tr><td>Schema enforcement</td><td>Strong by default, incl. references</td><td>Optional <code>$jsonSchema</code>, no foreign keys</td></tr>
+<tr><td>Transactions</td><td>Full ACID across tables</td><td>Single-document atomic; multi-document on replica sets</td></tr>
+<tr><td>Relationships</td><td>Joins, efficient and flexible</td><td>Embedding or <code>$lookup</code></td></tr>
+<tr><td>Flexible fields</td><td><code>jsonb</code> with GIN indexes</td><td>Native</td></tr>
+<tr><td>Ad hoc analytics</td><td>Very strong (SQL)</td><td>Good via aggregation pipeline</td></tr>
+<tr><td>Horizontal write scaling</td><td>Partitioning, extensions</td><td>Built-in sharding</td></tr>
+<tr><td>Schema changes</td><td>Migrations</td><td>Gradual, handled in code</td></tr>
+</tbody>
+</table>
+
+<h3 id="decision-checklist">A short decision checklist</h3>
+<p>Lean toward <strong>PostgreSQL</strong> when:</p>
+<ul>
+<li>Entities are shared and referenced from many places (users, organisations, programs, permissions).</li>
+<li>Correctness across records matters: payouts, state transitions, access control.</li>
+<li>You expect new reporting questions you cannot predict today.</li>
+</ul>
+<p>Lean toward <strong>MongoDB</strong> when:</p>
+<ul>
+<li>Your main entities are self-contained aggregates read and written as a unit, like a report with sections.</li>
+<li>Shapes vary a lot between records and change often.</li>
+<li>You know you need horizontal write scaling early.</li>
+</ul>
+<p>Whichever you choose, write down the main read paths before modelling. A good model in either database starts from how the data is used.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Choose based on data shape and access patterns, not benchmarks or habit.</li>
+<li>PostgreSQL enforces integrity, including references, in the database; MongoDB validation is opt-in and cannot check references.</li>
+<li>A well-designed MongoDB document often avoids the need for multi-document transactions.</li>
+<li><code>jsonb</code> gives PostgreSQL much of the flexibility people want from MongoDB.</li>
+<li>If you keep chaining <code>$lookup</code>s, your data is relational; if you keep joining the same five tables for one screen, consider a document.</li>
+</ul>
+        <section class="article-end">
+          <div class="share">
+            <span class="muted">Share this article</span>
+            <a class="icon-btn" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fpostgresql-vs-mongodb.html" target="_blank" rel="noopener" aria-label="Share on LinkedIn"><i class='bx bxl-linkedin'></i></a>
+            <a class="icon-btn" href="https://twitter.com/intent/tweet?text=PostgreSQL%20vs%20MongoDB%3A%20Choosing%20the%20Right%20Database&amp;url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fpostgresql-vs-mongodb.html" target="_blank" rel="noopener" aria-label="Share on X"><i class='bx bxl-twitter'></i></a>
+            <button class="icon-btn copy-link" data-url="https://dilipsanap.com/articles/postgresql-vs-mongodb.html" aria-label="Copy link"><i class='bx bx-link'></i></button>
+          </div>
+          <div class="author-box">
+            <img src="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg" alt="Dilip Sanap" width="64" height="64" loading="lazy">
+            <div>
+              <strong>Dilip Sanap</strong>
+              <p class="muted">Senior Software Engineer at SecurityBoat. I build secure web platforms with Node.js, Next.js, GraphQL and PostgreSQL, and bring LLMs and AI agents into real products.</p>
+              <a href="../index.html#contact">Get in touch <i class='bx bx-right-arrow-alt'></i></a>
+            </div>
+          </div>
+          <nav class="pager" aria-label="More articles"><a class="pager-prev" href="./realtime-socketio-react.html"><span class="muted">&larr; Newer</span><strong>Real-time Features with Socket.io and React</strong></a><a class="pager-next" href="./deploy-nodejs-docker-aws.html"><span class="muted">Older &rarr;</span><strong>Deploying Node.js Applications with Docker and AWS</strong></a></nav>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/dockerfile.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/graphql.min.js" defer></script>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

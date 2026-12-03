@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://dilipsanap.com/</loc></url>
+  <url><loc>https://dilipsanap.com/articles/</loc></url>
+  <url><loc>https://dilipsanap.com/articles/custom-markdown-editor-image-upload.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/pdf-generation-playwright-puppeteer.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/graphql-authentication-authorization.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/rbac-middleware-express.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/notification-system-nextjs-nodemailer.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/graphql-postgresql-scalable-apis.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/totp-multi-factor-authentication.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/optimizing-react-for-production.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/realtime-socketio-react.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/postgresql-vs-mongodb.html</loc></url>
+  <url><loc>https://dilipsanap.com/articles/deploy-nodejs-docker-aws.html</loc></url>
+</urlset>

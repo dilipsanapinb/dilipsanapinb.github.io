@@ -1,0 +1,251 @@
+<p>GraphQL gives clients one endpoint and lets them ask for any shape of data the schema allows. In REST, each route is a natural place for access checks. In GraphQL a single query can reach a user, their organisation, every report in it and the comments on each report. If any hop in that graph forgets a check, data leaks.</p>
+<p>I built the GraphQL API for a bug bounty platform on PostgreSQL, including its authentication, authorization and TOTP-based MFA. Bug bounty data is unpatched vulnerability reports, so mistakes are costly. This article covers the structure that worked: authenticate in the context, authorize in a reusable layer, check ownership per object, keep errors quiet, limit query cost and test permissions. The examples use Apollo Server 4 and TypeScript.</p>
+
+<h2 id="authenticate-in-the-context">Authenticate once, in the context</h2>
+<p>Authentication answers "who is this?". It should happen once per request, before any resolver runs, in the <code>context</code> function.</p>
+<pre><code class="language-ts">import { ApolloServer } from '@apollo/server';
+import { startStandaloneServer } from '@apollo/server/standalone';
+import { GraphQLError } from 'graphql';
+import { jwtVerify } from 'jose';
+import pg from 'pg';
+
+const pool = new pg.Pool();
+const secret = new TextEncoder().encode(process.env.JWT_SECRET);
+
+export interface User { id: string; role: 'researcher' | 'program_owner' | 'triager' | 'admin'; }
+export interface Ctx { user: User | null; db: pg.Pool; }
+
+function unauthenticated(): GraphQLError {
+  return new GraphQLError('Not authenticated', {
+    extensions: { code: 'UNAUTHENTICATED', http: { status: 401 } },
+  });
+}
+
+async function buildContext(authHeader?: string): Promise&lt;Ctx&gt; {
+  if (!authHeader) return { user: null, db: pool }; // anonymous is allowed; rules decide
+  const token = authHeader.replace(/^Bearer /, '');
+
+  let sub: string;
+  try {
+    const { payload } = await jwtVerify(token, secret, {
+      algorithms: ['HS256'],
+      issuer: 'api',
+      audience: 'web',
+    });
+    sub = String(payload.sub);
+  } catch {
+    throw unauthenticated(); // never echo the verification error
+  }
+
+  const { rows } = await pool.query(
+    'SELECT id, role FROM users WHERE id = $1 AND disabled_at IS NULL',
+    [sub],
+  );
+  if (rows.length === 0) throw unauthenticated();
+  return { user: rows[0], db: pool };
+}
+
+const server = new ApolloServer&lt;Ctx&gt;({ schema });
+await startStandaloneServer(server, {
+  context: async ({ req }) =&gt; buildContext(req.headers.authorization),
+});</code></pre>
+<p>A few decisions are packed in there:</p>
+<ul>
+<li><strong>Missing token is not an error.</strong> Public operations like login exist, so it gives <code>user: null</code> and authorization decides. An invalid or expired token is an error.</li>
+<li><strong>Pin the algorithm.</strong> Passing <code>algorithms</code> to <code>jwtVerify</code> prevents algorithm confusion attacks. Check <code>issuer</code> and <code>audience</code> too.</li>
+<li><strong>Load the user from the database.</strong> This catches users disabled or re-roled after the token was signed.</li>
+<li><strong>Do not log the token.</strong> Log the user id after verification, never the raw header.</li>
+</ul>
+<p>MFA belongs before this step: only a verified password plus a valid TOTP code should issue a full access token. A password alone should yield at most a short-lived "MFA pending" token that the context accepts only for the TOTP verification mutation.</p>
+
+<h2 id="where-authorization-lives">Where authorization lives</h2>
+<p>Authorization answers "may this user do this?". The simplest approach is to put checks inside each resolver. Then a new field ships without the check, and nothing fails until someone finds it.</p>
+<p>I prefer a separate permission layer that wraps the schema, with a default of deny. Two good options:</p>
+<ul>
+<li><strong><a href="https://github.com/dimatill/graphql-shield">graphql-shield</a></strong>: a permission map that mirrors the schema, applied as middleware with <code>graphql-middleware</code>.</li>
+<li><strong>Schema directives</strong>: annotate the SDL with <code>@auth(requires: ADMIN)</code> and implement it with a schema transform such as <code>mapSchema</code> from <code>@graphql-tools/utils</code>.</li>
+</ul>
+<pre><code class="language-ts">import { rule, shield, and, or, deny, allow } from 'graphql-shield';
+import { GraphQLError } from 'graphql';
+import { applyMiddleware } from 'graphql-middleware';
+import { makeExecutableSchema } from '@graphql-tools/schema';
+import type { Ctx } from './context.js';
+
+const isAuthenticated = rule({ cache: 'contextual' })(
+  async (_parent, _args, ctx: Ctx) =&gt; ctx.user !== null,
+);
+const hasRole = (...roles: string[]) =&gt;
+  rule({ cache: 'contextual' })(async (_p, _a, ctx: Ctx) =&gt;
+    ctx.user !== null &amp;&amp; roles.includes(ctx.user.role));
+
+const isTriager = hasRole('triager', 'admin');
+
+const permissions = shield(
+  {
+    Query: {
+      publicPrograms: allow,
+      me: isAuthenticated,
+      report: isAuthenticated,          // object-level check inside the resolver
+      allUsers: hasRole('admin'),
+    },
+    Mutation: {
+      login: allow,
+      verifyTotp: allow,
+      submitReport: and(isAuthenticated, hasRole('researcher')),
+      changeReportState: and(isAuthenticated, or(isTriager, hasRole('program_owner'))),
+    },
+    Report: {
+      '*': isAuthenticated,
+      internalNotes: isTriager,         // field-level rule
+    },
+  },
+  {
+    fallbackRule: deny,
+    fallbackError: new GraphQLError('Not authorised', { extensions: { code: 'FORBIDDEN' } }),
+    allowExternalErrors: true,
+  },
+);
+
+export const schema = applyMiddleware(
+  makeExecutableSchema({ typeDefs, resolvers }),
+  permissions,
+);</code></pre>
+<p><code>fallbackRule: deny</code> is the important line. A new field with no rule is blocked until someone writes one. A silent leak becomes a loud bug in development. <code>fallbackError</code> gives denied requests a stable <code>FORBIDDEN</code> code that clients and tests can rely on. <code>allowExternalErrors</code> lets the <code>GraphQLError</code>s your resolvers throw on purpose reach the client; without it, shield replaces them with a generic "Not Authorised!".</p>
+<aside class="callout tip">Use <code>cache: 'contextual'</code> for rules that depend only on the context (the user). They are evaluated once per request instead of once per field, which matters when a list returns hundreds of objects.</aside>
+
+<h2 id="object-and-field-level-checks">Object-level and field-level checks</h2>
+<p>Role rules answer "can a researcher read reports at all?". They cannot answer "can <em>this</em> researcher read <em>this</em> report?". That is object-level authorization, and its absence is the classic IDOR (insecure direct object reference) bug, listed first in the <a href="https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/">OWASP API Security Top 10</a>.</p>
+<p>The safest place for it is the data access query itself. Instead of loading a report by id and checking afterwards, load it by id <em>and</em> the caller's access, in one SQL statement.</p>
+<pre><code class="language-ts">import { GraphQLError } from 'graphql';
+import type { Ctx } from './context.js';
+
+const notFound = () =&gt;
+  new GraphQLError('Report not found', { extensions: { code: 'NOT_FOUND' } });
+
+export const resolvers = {
+  Query: {
+    async report(_: unknown, { id }: { id: string }, ctx: Ctx) {
+      const user = ctx.user!; // guaranteed by the shield rule
+      const { rows } = await ctx.db.query(
+        `SELECT r.*
+           FROM reports r
+           JOIN programs p ON p.id = r.program_id
+          WHERE r.id = $1
+            AND (
+              r.researcher_id = $2                                   -- author
+              OR p.id IN (SELECT program_id FROM program_members WHERE user_id = $2)
+              OR $3 IN ('triager', 'admin')
+            )`,
+        [id, user.id, user.role],
+      );
+      if (rows.length === 0) throw notFound();
+      return rows[0];
+    },
+  },
+};</code></pre>
+<p>Note that the "no access" case returns <code>NOT_FOUND</code>, not <code>FORBIDDEN</code>. Otherwise an attacker can enumerate which report ids exist.</p>
+<p>Two other places need object-level checks and are easy to forget:</p>
+<ul>
+<li><strong>Nested resolvers.</strong> If <code>Program.reports</code> resolves a list, it needs the same filter. Being allowed to see a program does not mean being allowed to see every report in it.</li>
+<li><strong>Mutations.</strong> <code>changeReportState(id, state)</code> must re-check ownership and also validate the state transition. Being able to read a report is not the same as being able to change it.</li>
+</ul>
+<p>Field-level rules handle data that is sensitive within an object you may otherwise see, such as internal triage notes or a researcher's payout details. The shield map above denies <code>Report.internalNotes</code> to everyone except triagers.</p>
+
+<h2 id="errors-and-introspection">Not leaking data through errors and introspection</h2>
+<p>Error messages are an easy leak. A database error can include table names, a constraint name or the offending value. In production, only errors you threw on purpose should reach the client.</p>
+<pre><code class="language-ts">import { ApolloServer } from '@apollo/server';
+import { unwrapResolverError } from '@apollo/server/errors';
+import { GraphQLError } from 'graphql';
+
+const SAFE_CODES = new Set([
+  'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'BAD_USER_INPUT',
+  'GRAPHQL_VALIDATION_FAILED', 'GRAPHQL_PARSE_FAILED',
+]);
+const isProd = process.env.NODE_ENV === 'production';
+
+const server = new ApolloServer&lt;Ctx&gt;({
+  schema,
+  introspection: !isProd,
+  includeStacktraceInErrorResponses: !isProd,
+  formatError(formatted, error) {
+    const code = String(formatted.extensions?.code ?? '');
+    if (SAFE_CODES.has(code)) return formatted;
+    logger.error({ err: unwrapResolverError(error) }, 'unhandled GraphQL error');
+    return { message: 'Internal server error', extensions: { code: 'INTERNAL_SERVER_ERROR' } };
+  },
+});</code></pre>
+<p>Turning off introspection in production makes reconnaissance harder. It is not a security boundary, though. GraphQL validation errors still include "Did you mean ...?" field suggestions that let an attacker reconstruct parts of the schema, and your client bundle contains its queries anyway. Every field must be safe even if an attacker knows it exists.</p>
+
+<h2 id="depth-and-complexity-limits">Query depth and complexity limits</h2>
+<p>Authorization does not stop a logged-in user from sending a query deep enough to take the database down. A cyclic relationship such as <code>program → reports → program → reports …</code> can be nested as deep as the attacker likes.</p>
+<p>I apply three limits:</p>
+<ol>
+<li><strong>Depth limit</strong> as a validation rule, for example <code>validationRules: [depthLimit(8)]</code> with the <code>graphql-depth-limit</code> package.</li>
+<li><strong>Complexity limit</strong> that scores each field and rejects expensive operations before execution.</li>
+<li><strong>Pagination caps</strong>: every list takes a <code>first</code> argument with a server-enforced maximum.</li>
+</ol>
+<pre><code class="language-ts">import { getComplexity, simpleEstimator, fieldExtensionsEstimator } from 'graphql-query-complexity';
+import { GraphQLError, type GraphQLSchema } from 'graphql';
+import type { ApolloServerPlugin } from '@apollo/server';
+
+export function complexityLimit(schema: GraphQLSchema, max = 1000): ApolloServerPlugin {
+  return {
+    async requestDidStart() {
+      return {
+        async didResolveOperation({ request, document }) {
+          const complexity = getComplexity({
+            schema,
+            query: document,
+            operationName: request.operationName,
+            variables: request.variables,
+            estimators: [fieldExtensionsEstimator(), simpleEstimator({ defaultComplexity: 1 })],
+          });
+          if (complexity &gt; max) {
+            throw new GraphQLError(`Query too complex: ${complexity} &gt; ${max}`, {
+              extensions: { code: 'BAD_USER_INPUT' },
+            });
+          }
+        },
+      };
+    },
+  };
+}</code></pre>
+<p>Running it in <code>didResolveOperation</code> rather than as a validation rule means real variable values are known, so a field complexity function that multiplies by <code>first</code> sees the actual page size. Combine this with rate limiting per user, and limit how many operations a batched request may contain.</p>
+
+<h2 id="testing-permissions">Testing permissions</h2>
+<p>Feature tests run as a user who is allowed to do the thing, so they miss permission bugs. I keep a separate, table-driven test suite: for each sensitive operation, run it as every role and as a non-owner, and assert the outcome. Apollo Server's <code>executeOperation</code> runs a query through the full pipeline, including shield, without HTTP.</p>
+<pre><code class="language-ts">import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const REPORT_QUERY = 'query ($id: ID!) { report(id: $id) { id title } }';
+
+const cases = [
+  { name: 'author can read',          user: researcherA, expect: 'ok' },
+  { name: 'other researcher cannot',  user: researcherB, expect: 'NOT_FOUND' },
+  { name: 'program owner can read',   user: ownerOfProgram, expect: 'ok' },
+  { name: 'anonymous is rejected',    user: null,        expect: 'FORBIDDEN' },
+];
+
+for (const c of cases) {
+  test(`report(id): ${c.name}`, async () =&gt; {
+    const res = await server.executeOperation(
+      { query: REPORT_QUERY, variables: { id: reportOfA.id } },
+      { contextValue: { user: c.user, db: pool } },
+    );
+    assert.equal(res.body.kind, 'single');
+    const { data, errors } = res.body.singleResult;
+    if (c.expect === 'ok') assert.equal(data?.report?.id, reportOfA.id);
+    else assert.equal(errors?.[0]?.extensions?.code, c.expect);
+  });
+}</code></pre>
+<p>The anonymous case returns <code>FORBIDDEN</code> because of the <code>fallbackError</code> configured on the shield earlier. A useful extra test walks the schema and fails if any field on <code>Query</code> or <code>Mutation</code> lacks an explicit rule, so "forgot to add a permission" becomes a CI failure.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Authenticate once in the context: verify the JWT with a pinned algorithm, load the user, never log tokens.</li>
+<li>Put authorization in a reusable layer with a default of deny, such as graphql-shield or directives.</li>
+<li>Enforce ownership in the data query itself, and return NOT_FOUND rather than FORBIDDEN for objects the caller cannot see.</li>
+<li>Remember nested resolvers, mutations and sensitive fields.</li>
+<li>Mask unexpected errors and disable introspection in production, but do not rely on a hidden schema.</li>
+<li>Limit depth, complexity and page sizes, and test every sensitive operation as every role.</li>
+</ul>

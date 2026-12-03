@@ -1,0 +1,208 @@
+<p>Most slow React apps are not slow because React is slow. They ship too much JavaScript, re-render large trees on every keystroke, or put thousands of DOM nodes on screen at once. The fixes are well known, but applying them blindly makes code harder to read and sometimes slower.</p>
+<p>On a penetration-testing platform I worked on, the Next.js frontend had heavy screens: a customised Markdown editor rendering 20+ documents on one page, long finding lists, and role-based dashboards. This article is the order I work in: measure first, then split code, memoize where it pays, virtualize long lists, fix context re-renders and trim the bundle. It ends with a checklist.</p>
+
+<h2 id="measure-first">Measure first</h2>
+<p>Do not optimise from intuition. You will spend a day memoizing components that render in 0.3 ms while the real problem is a 600 KB chart library on the login page. Use two kinds of measurement.</p>
+<ul>
+<li><strong>Lab tools.</strong> The React DevTools Profiler records each commit and shows which components rendered, how long they took and why they rendered (enable "Record why each component rendered"). Lighthouse in Chrome DevTools gives a load-time view with a throttled CPU and network. Always profile a production build; development mode adds checks that make everything look slower.</li>
+<li><strong>Field data.</strong> <a href="https://web.dev/articles/vitals">Core Web Vitals</a> from real users: Largest Contentful Paint (LCP), Interaction to Next Paint (INP) and Cumulative Layout Shift (CLS). Good targets are LCP under 2.5 s, INP under 200 ms and CLS under 0.1, at the 75th percentile.</li>
+</ul>
+<p>Next.js exposes the vitals through a hook, and React has a <code>&lt;Profiler&gt;</code> component for timing a subtree in code.</p>
+<pre><code class="language-tsx">'use client';
+import { Profiler, type ProfilerOnRenderCallback } from 'react';
+import { useReportWebVitals } from 'next/web-vitals';
+
+export function WebVitals() {
+  useReportWebVitals((metric) =&gt; {
+    // metric.name: 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB'
+    const body = JSON.stringify({
+      name: metric.name, value: metric.value, rating: metric.rating, page: location.pathname,
+    });
+    navigator.sendBeacon('/api/vitals', body);
+  });
+  return null;
+}
+
+const onRender: ProfilerOnRenderCallback = (id, phase, actualDuration) =&gt; {
+  if (actualDuration &gt; 16) console.warn(`${id} ${phase} took ${actualDuration.toFixed(1)}ms`);
+};
+
+export function ProfiledFindings({ children }: { children: React.ReactNode }) {
+  return &lt;Profiler id="FindingsList" onRender={onRender}&gt;{children}&lt;/Profiler&gt;;
+}</code></pre>
+<p>Write down the numbers before you change anything. If a change does not move them, revert it.</p>
+
+<h2 id="code-splitting">Code splitting with lazy loading</h2>
+<p>The cheapest JavaScript is the JavaScript the user never downloads. Split out anything heavy that is not needed for the first paint: rich text editors, charts, PDF previews, admin-only panels and modals.</p>
+<p>In plain React, <code>React.lazy</code> with <code>Suspense</code> does this. In Next.js, <a href="https://nextjs.org/docs/app/guides/lazy-loading">next/dynamic</a> wraps the same idea and lets you skip server rendering for browser-only components.</p>
+<pre><code class="language-tsx">'use client';
+import { lazy, Suspense, useState } from 'react';
+import dynamic from 'next/dynamic';
+
+// Next.js: browser-only editor, not part of the initial bundle
+const MarkdownEditor = dynamic(() =&gt; import('./MarkdownEditor'), {
+  ssr: false,
+  loading: () =&gt; &lt;p&gt;Loading editor...&lt;/p&gt;,
+});
+
+// Plain React: load the chart only when the tab is opened
+const SeverityChart = lazy(() =&gt; import('./SeverityChart'));
+
+export function FindingDetail({ finding }: { finding: Finding }) {
+  const [tab, setTab] = useState&lt;'details' | 'stats'&gt;('details');
+  return (
+    &lt;&gt;
+      &lt;Tabs value={tab} onChange={setTab} /&gt;
+      {tab === 'details' &amp;&amp; &lt;MarkdownEditor value={finding.description} /&gt;}
+      {tab === 'stats' &amp;&amp; (
+        &lt;Suspense fallback={&lt;p&gt;Loading chart...&lt;/p&gt;}&gt;
+          &lt;SeverityChart findingId={finding.id} /&gt;
+        &lt;/Suspense&gt;
+      )}
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>In the App Router, routes are already split per page, and <code>ssr: false</code> only works inside a Client Component. Keep Server Components as the default and push <code>'use client'</code> as far down the tree as possible, so less code ships to the browser at all.</p>
+<aside class="callout tip">Do not lazy load what is visible on first paint. Splitting the hero section just adds a round trip and a layout shift. Give every lazy component a fallback with the same size as the final content.</aside>
+
+<h2 id="memoization">When memo, useMemo and useCallback help, and when they hurt</h2>
+<p>A component re-renders when its parent re-renders, by default. Usually that is fine; React's diffing is fast and most components are cheap. Memoization helps in a narrow case: a component that is expensive to render, receives props that rarely change, and has a parent that re-renders often.</p>
+<pre><code class="language-tsx">import { memo, useCallback, useMemo, useState } from 'react';
+
+const FindingRow = memo(function FindingRow(
+  { finding, onSelect }: { finding: Finding; onSelect: (id: string) =&gt; void },
+) {
+  return &lt;tr onClick={() =&gt; onSelect(finding.id)}&gt;&lt;td&gt;{finding.title}&lt;/td&gt;&lt;/tr&gt;;
+});
+
+export function FindingsTable({ findings }: { findings: Finding[] }) {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState&lt;string | null&gt;(null);
+
+  // Stable identity, so memoized rows don't re-render on every keystroke
+  const onSelect = useCallback((id: string) =&gt; setSelected(id), []);
+
+  // Worth it: filtering and sorting thousands of rows
+  const visible = useMemo(
+    () =&gt; findings
+      .filter((f) =&gt; f.title.toLowerCase().includes(query.toLowerCase()))
+      .sort((a, b) =&gt; b.cvss - a.cvss),
+    [findings, query],
+  );
+
+  return (
+    &lt;&gt;
+      &lt;input value={query} onChange={(e) =&gt; setQuery(e.target.value)} /&gt;
+      &lt;table&gt;&lt;tbody&gt;
+        {visible.map((f) =&gt; &lt;FindingRow key={f.id} finding={f} onSelect={onSelect} /&gt;)}
+      &lt;/tbody&gt;&lt;/table&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>Memoization hurts when it is applied everywhere. Each <code>useMemo</code> costs memory and a dependency comparison on every render. <code>React.memo</code> on a component that receives a new object or inline function every time does nothing except compare props and then render anyway. Wrong dependency arrays cause stale-data bugs that are harder to find than any slowness. Use the Profiler to find a slow component, memoize it, and confirm the commit time dropped.</p>
+<p>The <a href="https://react.dev/learn/react-compiler">React Compiler</a> can now add this memoization automatically at build time. If you can adopt it, prefer it over hand-written <code>useMemo</code> and <code>useCallback</code>, but keep the habit of measuring.</p>
+
+<h2 id="virtualize-long-lists">Virtualize long lists</h2>
+<p>Rendering 5,000 rows creates 5,000 sets of DOM nodes, even though only 20 fit on screen. Memoization cannot fix that; the cost is the DOM itself. Virtualization renders only the rows in view plus a small buffer, and uses a tall spacer so the scrollbar still behaves normally.</p>
+<pre><code class="language-tsx">'use client';
+import { useRef } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+
+export function VirtualFindings({ findings }: { findings: Finding[] }) {
+  const parentRef = useRef&lt;HTMLDivElement&gt;(null);
+  const virtualizer = useVirtualizer({
+    count: findings.length,
+    getScrollElement: () =&gt; parentRef.current,
+    estimateSize: () =&gt; 48,
+    overscan: 8,
+  });
+
+  return (
+    &lt;div ref={parentRef} style={{ height: 600, overflow: 'auto' }}&gt;
+      &lt;div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}&gt;
+        {virtualizer.getVirtualItems().map((item) =&gt; (
+          &lt;div
+            key={item.key}
+            style={{ position: 'absolute', top: 0, left: 0, width: '100%',
+                     height: item.size, transform: `translateY(${item.start}px)` }}
+          &gt;
+            {findings[item.index].title}
+          &lt;/div&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+<p><a href="https://github.com/TanStack/virtual">TanStack Virtual</a> is headless and handles variable heights through <code>measureElement</code>. <a href="https://github.com/bvaughn/react-window">react-window</a> is a smaller option for fixed-size rows. The trade-offs are real: browser find-in-page cannot see rows that are not rendered, and screen readers need correct ARIA row counts. For under a few hundred simple rows, pagination or plain rendering is often enough.</p>
+
+<h2 id="context-re-renders">Avoid unnecessary re-renders from context</h2>
+<p>Every component that calls <code>useContext(X)</code> re-renders when the context value changes. A common pattern is one big <code>AppContext</code> holding the user, permissions, theme, notifications and a socket connection. A new notification then re-renders every consumer, including components that only read the theme.</p>
+<p>Two fixes cover most cases. First, keep the provider's value stable with <code>useMemo</code>, or every render of the provider creates a new object and wakes all consumers. Second, split contexts by how often they change, and separate state from the functions that update it.</p>
+<pre><code class="language-tsx">'use client';
+import { createContext, useContext, useMemo, useState } from 'react';
+
+const UnreadCountContext = createContext(0);
+const NotificationActionsContext = createContext&lt;{ markAllRead: () =&gt; void } | null&gt;(null);
+
+export function NotificationsProvider({ children }: { children: React.ReactNode }) {
+  const [unread, setUnread] = useState(0);
+  // Created once; components that only call markAllRead never re-render on count changes
+  const actions = useMemo(() =&gt; ({ markAllRead: () =&gt; setUnread(0) }), []);
+
+  return (
+    &lt;NotificationActionsContext.Provider value={actions}&gt;
+      &lt;UnreadCountContext.Provider value={unread}&gt;{children}&lt;/UnreadCountContext.Provider&gt;
+    &lt;/NotificationActionsContext.Provider&gt;
+  );
+}
+
+export const useUnreadCount = () =&gt; useContext(UnreadCountContext);
+export const useNotificationActions = () =&gt; useContext(NotificationActionsContext)!;</code></pre>
+<p>For state that changes many times a second, such as live chat typing indicators or cursor positions, context is the wrong tool. Use a store with selectors (Zustand, Redux, or <code>useSyncExternalStore</code>) so each component subscribes only to the slice it reads. In an app with role-based access control, the permissions context is a good example of the opposite: it changes almost never, so it can stay in context safely.</p>
+
+<h2 id="bundle-and-images">Bundle size and images</h2>
+<p>Look at what you ship before deciding what to cut. The <a href="https://github.com/vercel/next.js/tree/canary/packages/next-bundle-analyzer">Next.js bundle analyzer</a> shows a treemap of every chunk.</p>
+<pre><code class="language-js">// next.config.mjs
+import bundleAnalyzer from '@next/bundle-analyzer';
+
+const withBundleAnalyzer = bundleAnalyzer({ enabled: process.env.ANALYZE === 'true' });
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  experimental: {
+    // Rewrites barrel imports so only the used modules are bundled
+    optimizePackageImports: ['lodash-es', 'date-fns'],
+  },
+};
+
+export default withBundleAnalyzer(nextConfig);
+// Run: ANALYZE=true npm run build</code></pre>
+<p>Things I look for in the treemap:</p>
+<ul>
+<li><strong>Whole libraries for one function.</strong> <code>import _ from 'lodash'</code> pulls in everything. Import the single function, use an ES module build, or write the five lines yourself.</li>
+<li><strong>Heavy dependencies with light alternatives.</strong> Moment.js with all its locales, full icon packs, or a chart library on a page that shows one sparkline. Check a package's size on its repository or a size checker before adding it.</li>
+<li><strong>Tree-shaking blockers.</strong> CommonJS packages and modules with side effects cannot be tree-shaken well. Prefer packages that ship ES modules and declare <code>"sideEffects": false</code>.</li>
+<li><strong>Server-only code in the client bundle.</strong> Markdown parsers and syntax highlighters can often run in a Server Component and send only HTML.</li>
+</ul>
+<p>Images are usually the LCP element. Use <code>next/image</code> so images are resized, served in modern formats and lazy loaded below the fold. Always set width and height (or use <code>fill</code> with a sized parent) to prevent layout shift, provide a <code>sizes</code> attribute for responsive images, and mark the main above-the-fold image as high priority so it is not lazy loaded. Use <code>next/font</code> to self-host fonts without a layout shift.</p>
+
+<h3 id="production-checklist">A short production checklist</h3>
+<ol>
+<li>Profile a production build, and collect Web Vitals from real users.</li>
+<li>Keep components as Server Components by default; push <code>'use client'</code> down to the leaves.</li>
+<li>Lazy load heavy, below-the-fold or interaction-only components, with sized fallbacks.</li>
+<li>Memoize only components the Profiler shows are slow, and verify the gain.</li>
+<li>Virtualize lists that can grow past a few hundred rows.</li>
+<li>Split contexts by change frequency and keep provider values stable.</li>
+<li>Run the bundle analyzer on every major dependency change.</li>
+<li>Serve images through <code>next/image</code> with explicit dimensions, and prioritise the LCP image.</li>
+</ol>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Measure first with the React Profiler, Lighthouse and field Web Vitals; keep the numbers so you can prove a change helped.</li>
+<li>Shipping less JavaScript beats making JavaScript faster: code split, use Server Components, and watch the bundle.</li>
+<li>Memoization is a targeted tool, not a default. Wrong use adds cost and bugs.</li>
+<li>Virtualize long lists, because the DOM itself is the bottleneck there.</li>
+<li>Split and stabilise context values so one fast-changing field does not re-render the whole app.</li>
+</ul>

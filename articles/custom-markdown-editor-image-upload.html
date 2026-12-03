@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Building a Custom Markdown Editor with Image Upload | Dilip Sanap</title>
+  <meta name="description" content="Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/custom-markdown-editor-image-upload.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Building a Custom Markdown Editor with Image Upload | Dilip Sanap">
+  <meta property="og:description" content="Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/custom-markdown-editor-image-upload.html">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Building a Custom Markdown Editor with Image Upload","description":"Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.","datePublished":"2025-06-18","author":{"@type":"Person","name":"Dilip Sanap","url":"https://dilipsanap.com"},"mainEntityOfPage":"https://dilipsanap.com/articles/custom-markdown-editor-image-upload.html","keywords":"Markdown, File Upload, Next.js, Chakra UI"}</script>
+</head>
+<body class="article-page">
+  <div class="read-progress" aria-hidden="true"><span></span></div>
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./index.html"><i class='bx bx-book-open'></i> <span>All articles</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="article-hero">
+      <div class="article-hero-cover" style="--h:250" aria-hidden="true"><i class='bx bx-edit-alt'></i></div>
+      <div class="container article-hero-inner">
+        <a class="back-link" href="../index.html#articles"><i class='bx bx-left-arrow-alt'></i> Back to portfolio</a>
+        <div class="tags"><span>Markdown</span><span>File Upload</span><span>Next.js</span><span>Chakra UI</span></div>
+        <h1>Building a Custom Markdown Editor with Image Upload</h1>
+        <p class="article-lede">Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.</p>
+        <p class="article-meta"><span class="byline"><span class="logo-mark">DS</span> Dilip Sanap</span> &middot; <time datetime="2025-06-18">18 June 2025</time> &middot; 9 min read</p>
+      </div>
+    </section>
+    <div class="container article-layout">
+      <aside class="article-toc">
+        <details open>
+          <summary>On this page</summary>
+          <ol><li class="toc-h2"><a href="#choosing-a-parser">Choosing a parser</a></li><li class="toc-h2"><a href="#sanitizing-rendered-html">Sanitizing rendered HTML</a></li><li class="toc-h2"><a href="#live-preview-with-debouncing">Live preview with debouncing</a></li><li class="toc-h2"><a href="#image-upload-paste-drag-drop">Image upload with paste and drag-and-drop</a></li><li class="toc-h3"><a href="#server-side-validation">Validating uploads on the server</a></li><li class="toc-h2"><a href="#performance-many-documents">Performance with 20+ documents on a page</a></li><li class="toc-h2"><a href="#takeaways">Key takeaways</a></li></ol>
+        </details>
+      </aside>
+      <article class="prose">
+<p>Penetration-testing reports are mostly text, but they are not plain text. A finding has headings, code blocks, request and response dumps, tables and screenshots. On a PTaaS platform I worked on, testers write all of that in Markdown, and the report view renders 20 or more of these documents on a single page. We built a customised Markdown editor on top of open-source libraries for it.</p>
+<p>This article covers the decisions that mattered: the parser, a fast live preview, sanitising output for security content, instant image paste and drag-and-drop, and keeping a page of many rendered documents responsive. The examples use Next.js and Chakra UI.</p>
+
+<h2 id="choosing-a-parser">Choosing a parser</h2>
+<p>There are two serious choices: <a href="https://github.com/markdown-it/markdown-it">markdown-it</a> and the unified ecosystem (<a href="https://github.com/remarkjs/remark">remark</a> for Markdown, <a href="https://github.com/rehypejs/rehype">rehype</a> for HTML). Both are CommonMark-compliant and fast enough.</p>
+<ul>
+<li><strong>markdown-it</strong> goes straight from Markdown to an HTML string. It is small and quick, but transforming the output means working with tokens and strings.</li>
+<li><strong>remark + rehype</strong> parse into syntax trees (mdast, then hast). Every step is a plugin that receives a tree, so custom transforms and sanitisation are clean.</li>
+</ul>
+<p>I picked unified. One detail sealed it: <code>remark-rehype</code> drops raw HTML by default. Unless you opt in with <code>allowDangerousHtml</code>, a <code>script</code> tag in a finding never reaches the DOM.</p>
+<pre><code class="language-ts">// lib/markdown.ts
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import remarkRehype from 'remark-rehype';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeStringify from 'rehype-stringify';
+
+const schema = {
+  ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    src: ['https'], // absolute image URLs must be https; relative /uploads paths still work
+  },
+};
+
+// Build the processor once. Creating it per render is wasted work.
+const processor = unified()
+  .use(remarkParse)
+  .use(remarkGfm) // tables, task lists, strikethrough
+  .use(remarkRehype) // raw HTML is dropped by default
+  .use(rehypeSanitize, schema)
+  .use(rehypeStringify);
+
+export function renderMarkdown(markdown: string): string {
+  return String(processor.processSync(markdown));
+}</code></pre>
+<p>All the plugins above are synchronous, so <code>processSync</code> works. If you later add an async plugin, switch to <code>await processor.process()</code>.</p>
+
+<h2 id="sanitizing-rendered-html">Sanitizing rendered HTML</h2>
+<p>Security reports describe attacks, so they are full of payloads. A tester will paste <code>&lt;img src=x onerror=alert(1)&gt;</code> into a finding as evidence. If the editor renders that as HTML, you have turned your report viewer into a stored XSS vulnerability, and the people viewing reports are often clients with access to sensitive data.</p>
+<p>The rules I follow:</p>
+<ul>
+<li><strong>Sanitise the output, not the input.</strong> Store the Markdown exactly as typed. The payload is evidence.</li>
+<li><strong>Use an allowlist, not a blocklist.</strong> <code>rehype-sanitize</code> uses the GitHub-style <code>defaultSchema</code>, which allows a known set of tags and attributes and drops everything else. Extend it only when you need to, one attribute at a time.</li>
+<li><strong>Restrict URL protocols.</strong> The schema above allows only <code>https</code> for image sources, which also stops <code>javascript:</code> and <code>data:</code> URLs.</li>
+<li><strong>Sanitise last.</strong> Any plugin that runs after the sanitiser can reintroduce unsafe nodes. Put <code>rehype-sanitize</code> at the end of the tree transforms, just before stringify.</li>
+</ul>
+<p>If you go with markdown-it instead, run its HTML output through <a href="https://github.com/cure53/DOMPurify">DOMPurify</a> before you put it in the DOM. On the server, pair it with jsdom.</p>
+<aside class="callout warn">Fenced code blocks are already safe because the content is escaped as text. The dangerous places are inline HTML, link and image URLs, and any custom plugin that builds HTML nodes from user input. Test those with real payloads from the <a href="https://cheatsheetseries.owasp.org/cheatsheets/XSS_Filter_Evasion_Cheat_Sheet.html">OWASP XSS filter evasion cheat sheet</a>.</aside>
+
+<h2 id="live-preview-with-debouncing">Live preview with debouncing</h2>
+<p>Re-parsing on every keystroke is fine for a short note. For a long finding with large HTTP dumps the textarea starts to stutter, because parsing runs on the main thread. Keep the textarea responsive and update the preview only after the user pauses.</p>
+<pre><code class="language-tsx">// components/MarkdownEditor.tsx
+'use client';
+import { useEffect, useMemo, useState } from 'react';
+import { Box, SimpleGrid, Textarea } from '@chakra-ui/react';
+import { renderMarkdown } from '@/lib/markdown';
+
+function useDebouncedValue&lt;T&gt;(value: T, delayMs = 250): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() =&gt; {
+    const id = setTimeout(() =&gt; setDebounced(value), delayMs);
+    return () =&gt; clearTimeout(id);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+export function MarkdownEditor({ value, onChange }: {
+  value: string;
+  onChange: (next: string) =&gt; void;
+}) {
+  const debounced = useDebouncedValue(value, 250);
+  const html = useMemo(() =&gt; renderMarkdown(debounced), [debounced]);
+
+  return (
+    &lt;SimpleGrid columns={{ base: 1, lg: 2 }} spacing={4}&gt;
+      &lt;Textarea
+        value={value}
+        onChange={(e) =&gt; onChange(e.target.value)}
+        minH="400px"
+        fontFamily="mono"
+      /&gt;
+      &lt;Box className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} /&gt;
+    &lt;/SimpleGrid&gt;
+  );
+}</code></pre>
+<p>A delay of 200 to 300 milliseconds feels live. React's <code>useDeferredValue</code> is an alternative, but the parse is synchronous work React cannot interrupt, so I prefer an explicit timer that guarantees it does not run on every key.</p>
+<p>The <code>dangerouslySetInnerHTML</code> is acceptable only because <code>renderMarkdown</code> sanitises. Any second rendering path must go through the same function.</p>
+
+<h2 id="image-upload-paste-drag-drop">Image upload with paste and drag-and-drop</h2>
+<p>Screenshots are the most common attachment in a pentest finding. Testers take a screenshot and paste it straight into the editor. The experience should be: paste, see something immediately, keep typing. Waiting for the upload to finish before anything appears feels broken.</p>
+<p>The pattern is a placeholder. On paste or drop, insert a unique token at the cursor, start the upload, then replace the token with the real Markdown image link when the server responds. If the upload fails, replace it with a visible error note instead of leaving the token behind.</p>
+<pre><code class="language-tsx">async function uploadImage(file: File): Promise&lt;string&gt; {
+  const body = new FormData();
+  body.append('file', file);
+  const res = await fetch('/api/uploads', { method: 'POST', body });
+  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+  const { url } = await res.json();
+  return url;
+}
+
+function useImageUpload(
+  textareaRef: React.RefObject&lt;HTMLTextAreaElement&gt;,
+  setValue: React.Dispatch&lt;React.SetStateAction&lt;string&gt;&gt;,
+) {
+  return async function handleFiles(files: FileList | File[]) {
+    const images = Array.from(files).filter((f) =&gt; f.type.startsWith('image/'));
+    for (const file of images) {
+      const token = `![Uploading ${file.name} (${crypto.randomUUID()})]()`;
+      const el = textareaRef.current;
+      const pos = el?.selectionStart ?? 0;
+      setValue((prev) =&gt; prev.slice(0, pos) + token + '\n' + prev.slice(pos));
+
+      try {
+        const url = await uploadImage(file);
+        setValue((prev) =&gt; prev.replace(token, `![${file.name}](${url})`));
+      } catch {
+        setValue((prev) =&gt; prev.replace(token, `&gt; Image upload failed: ${file.name}`));
+      }
+    }
+  };
+}
+
+// Wire it up: onPaste reads e.clipboardData.files, onDrop reads
+// e.dataTransfer.files; call e.preventDefault() in onDragOver and onDrop.</code></pre>
+<p>Two details are easy to miss. First, the replacement uses a functional state update and searches for the token by value, not by position. The user keeps typing while the upload runs, so the cursor position you captured is stale by the time the response arrives. Second, the random UUID in the token means two screenshots with the same file name (pasted images are often all called <code>image.png</code>) never collide.</p>
+<p>The client-side <code>type</code> filter is only for user experience, not a security control.</p>
+
+<h3 id="server-side-validation">Validating uploads on the server</h3>
+<p>The browser's <code>file.type</code> comes from the file extension and is trivial to fake. The server must decide what it accepts. I validate three things: size, real content type from the file's magic bytes, and authorisation. I also never reuse the client's file name for storage.</p>
+<pre><code class="language-ts">// app/api/uploads/route.ts
+import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileTypeFromBuffer } from 'file-type';
+import { getSessionUser } from '@/lib/auth';
+
+const MAX_BYTES = 5 * 1024 * 1024; // illustrative 5 MB limit
+const ALLOWED = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const UPLOAD_DIR = process.env.UPLOAD_DIR ?? '/var/app/uploads';
+
+export async function POST(req: Request) {
+  const user = await getSessionUser(req);
+  if (!user) return Response.json({ error: 'Unauthenticated' }, { status: 401 });
+
+  const form = await req.formData();
+  const file = form.get('file');
+  if (!(file instanceof File)) {
+    return Response.json({ error: 'No file' }, { status: 400 });
+  }
+  if (file.size &gt; MAX_BYTES) {
+    return Response.json({ error: 'File too large' }, { status: 413 });
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const detected = await fileTypeFromBuffer(buffer);
+  if (!detected || !ALLOWED.has(detected.mime)) {
+    return Response.json({ error: 'Unsupported file type' }, { status: 415 });
+  }
+
+  const name = `${randomUUID()}.${detected.ext}`;
+  await writeFile(path.join(UPLOAD_DIR, name), buffer);
+  return Response.json({ url: `/uploads/${name}` }, { status: 201 });
+}</code></pre>
+<p>Notice what is not in the allowlist: SVG. An SVG is an XML document that can carry scripts, and if it is served from your own origin and opened directly, those scripts run. For screenshots you do not need it. In production, store files in object storage such as S3 rather than local disk, serve them with <code>Content-Type</code> set from the detected type plus <code>X-Content-Type-Options: nosniff</code>, and enforce a body size limit at the proxy as well, because <code>req.formData()</code> reads the whole body into memory before your size check runs.</p>
+
+<h2 id="performance-many-documents">Performance with 20+ documents on a page</h2>
+<p>The editor is one problem. The report view is a different one. A report page on the platform renders 20 or more findings, each a full Markdown document with tables and screenshots. Naively, every re-render of the page re-parses every document. A filter change or a notification badge update then costs dozens of full Markdown parses.</p>
+<p>Three techniques fixed it.</p>
+<ol>
+<li><strong>Memoise per document.</strong> Each rendered document is its own component wrapped in <code>React.memo</code>, with the parse inside <code>useMemo</code> keyed on the Markdown string. If the content did not change, nothing is parsed.</li>
+<li><strong>Cache across mounts.</strong> Collapsing and expanding a section remounts components and throws away their memo. A small module-level cache keyed by document id and a version (or <code>updatedAt</code>) survives that.</li>
+<li><strong>Render on demand.</strong> Documents far below the fold do not need to be parsed yet. An <code>IntersectionObserver</code> with a generous <code>rootMargin</code> renders them just before they scroll into view.</li>
+</ol>
+<pre><code class="language-tsx">import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Box } from '@chakra-ui/react';
+import { renderMarkdown } from '@/lib/markdown';
+
+const htmlCache = new Map&lt;string, string&gt;();
+
+function cachedRender(key: string, markdown: string): string {
+  const hit = htmlCache.get(key);
+  if (hit !== undefined) return hit;
+  const html = renderMarkdown(markdown);
+  if (htmlCache.size &gt; 200) htmlCache.delete(htmlCache.keys().next().value!);
+  htmlCache.set(key, html);
+  return html;
+}
+
+export const RenderedDocument = memo(function RenderedDocument({ id, version, markdown }: {
+  id: string;
+  version: string;
+  markdown: string;
+}) {
+  const ref = useRef&lt;HTMLDivElement&gt;(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() =&gt; {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([entry]) =&gt; { if (entry.isIntersecting) { setVisible(true); io.disconnect(); } },
+      { rootMargin: '800px 0px' },
+    );
+    io.observe(el);
+    return () =&gt; io.disconnect();
+  }, []);
+
+  const html = useMemo(
+    () =&gt; (visible ? cachedRender(`${id}:${version}`, markdown) : ''),
+    [visible, id, version, markdown],
+  );
+
+  return &lt;Box ref={ref} minH={visible ? undefined : '200px'} dangerouslySetInnerHTML={{ __html: html }} /&gt;;
+});</code></pre>
+<p>The <code>minH</code> placeholder keeps the scrollbar stable before a document renders, so the page does not jump. The cache is a simple insertion-order eviction, which is good enough here; reach for a proper LRU library if your access pattern needs it.</p>
+<p>For print and PDF export, pass a flag that renders everything eagerly, because every document must be present.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>remark and rehype give you a tree-based pipeline where custom transforms and sanitisation are clean plugins.</li>
+<li>Store Markdown as typed and sanitise at render time with an allowlist. Security content is full of real payloads.</li>
+<li>Debounce the preview so typing stays fast; parse after the user pauses.</li>
+<li>Insert a unique placeholder on paste or drop, upload in the background, and swap the token for the final link.</li>
+<li>Validate uploads on the server by size and magic bytes, reject SVG, and require authentication.</li>
+<li>For pages with many documents, memoise per document, cache across mounts and render on demand.</li>
+</ul>
+        <section class="article-end">
+          <div class="share">
+            <span class="muted">Share this article</span>
+            <a class="icon-btn" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fcustom-markdown-editor-image-upload.html" target="_blank" rel="noopener" aria-label="Share on LinkedIn"><i class='bx bxl-linkedin'></i></a>
+            <a class="icon-btn" href="https://twitter.com/intent/tweet?text=Building%20a%20Custom%20Markdown%20Editor%20with%20Image%20Upload&amp;url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fcustom-markdown-editor-image-upload.html" target="_blank" rel="noopener" aria-label="Share on X"><i class='bx bxl-twitter'></i></a>
+            <button class="icon-btn copy-link" data-url="https://dilipsanap.com/articles/custom-markdown-editor-image-upload.html" aria-label="Copy link"><i class='bx bx-link'></i></button>
+          </div>
+          <div class="author-box">
+            <img src="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg" alt="Dilip Sanap" width="64" height="64" loading="lazy">
+            <div>
+              <strong>Dilip Sanap</strong>
+              <p class="muted">Senior Software Engineer at SecurityBoat. I build secure web platforms with Node.js, Next.js, GraphQL and PostgreSQL, and bring LLMs and AI agents into real products.</p>
+              <a href="../index.html#contact">Get in touch <i class='bx bx-right-arrow-alt'></i></a>
+            </div>
+          </div>
+          <nav class="pager" aria-label="More articles"><span></span><a class="pager-next" href="./pdf-generation-playwright-puppeteer.html"><span class="muted">Older &rarr;</span><strong>PDF Generation with Playwright and Puppeteer in Node.js</strong></a></nav>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/dockerfile.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/graphql.min.js" defer></script>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+[
+  {
+    "slug": "custom-markdown-editor-image-upload",
+    "title": "Building a Custom Markdown Editor with Image Upload",
+    "date": "2025-06-18",
+    "excerpt": "Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.",
+    "tags": ["Markdown", "File Upload", "Next.js", "Chakra UI"],
+    "icon": "bx-edit-alt",
+    "hue": 250
+  },
+  {
+    "slug": "pdf-generation-playwright-puppeteer",
+    "title": "PDF Generation with Playwright and Puppeteer in Node.js",
+    "date": "2025-05-12",
+    "excerpt": "How to turn HTML templates into high-quality PDFs of 1,000+ pages with Playwright and Puppeteer, including password protection and keeping memory under control.",
+    "tags": ["Playwright", "Puppeteer", "PDF", "Node.js"],
+    "icon": "bxs-file-pdf",
+    "hue": 0
+  },
+  {
+    "slug": "graphql-authentication-authorization",
+    "title": "Authentication & Authorization in GraphQL APIs",
+    "date": "2025-04-08",
+    "excerpt": "Securing a GraphQL API: verifying JWTs once in the context, enforcing permissions per resolver and per field, and why one endpoint changes how you think about access control.",
+    "tags": ["GraphQL", "Authentication", "JWT"],
+    "icon": "bx-key",
+    "hue": 320
+  },
+  {
+    "slug": "rbac-middleware-express",
+    "title": "Implementing RBAC Middleware in Express.js",
+    "date": "2025-03-22",
+    "excerpt": "A role-based access control layer for Express: roles and permissions as data, a small authorize() middleware, role hierarchies, and checks on the resource itself.",
+    "tags": ["RBAC", "Express.js", "Middleware"],
+    "icon": "bx-shield-quarter",
+    "hue": 160
+  },
+  {
+    "slug": "notification-system-nextjs-nodemailer",
+    "title": "Building Scalable Notification Systems with Next.js & Nodemailer",
+    "date": "2025-02-14",
+    "excerpt": "One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.",
+    "tags": ["Notifications", "Nodemailer", "Next.js"],
+    "icon": "bx-bell",
+    "hue": 35
+  },
+  {
+    "slug": "graphql-postgresql-scalable-apis",
+    "title": "Building Scalable APIs with GraphQL and PostgreSQL",
+    "date": "2024-12-15",
+    "excerpt": "Schema design, DataLoader to kill the N+1 problem, cursor pagination, and the PostgreSQL indexes that keep a GraphQL API fast as data grows.",
+    "tags": ["GraphQL", "PostgreSQL", "Node.js"],
+    "icon": "bx-data",
+    "hue": 200
+  },
+  {
+    "slug": "totp-multi-factor-authentication",
+    "title": "Implementing Multi-Factor Authentication in Modern Web Apps",
+    "date": "2024-11-28",
+    "excerpt": "A practical guide to TOTP-based MFA: how the codes work, enrolment with a QR code, verification with clock drift, recovery codes, and storing secrets safely.",
+    "tags": ["Security", "Authentication", "TOTP"],
+    "icon": "bx-lock-alt",
+    "hue": 280
+  },
+  {
+    "slug": "optimizing-react-for-production",
+    "title": "Optimizing React Applications for Production",
+    "date": "2024-10-22",
+    "excerpt": "Measure first, then fix: code splitting, memoization that actually helps, list virtualization, and keeping bundles small, with the profiler guiding each step.",
+    "tags": ["React", "Performance", "Optimization"],
+    "icon": "bxl-react",
+    "hue": 190
+  },
+  {
+    "slug": "realtime-socketio-react",
+    "title": "Real-time Features with Socket.io and React",
+    "date": "2024-09-18",
+    "excerpt": "Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.",
+    "tags": ["Socket.io", "Real-time", "React"],
+    "icon": "bx-message-dots",
+    "hue": 130
+  },
+  {
+    "slug": "postgresql-vs-mongodb",
+    "title": "PostgreSQL vs MongoDB: Choosing the Right Database",
+    "date": "2024-08-14",
+    "excerpt": "Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.",
+    "tags": ["PostgreSQL", "MongoDB", "Databases"],
+    "icon": "bx-git-compare",
+    "hue": 220
+  },
+  {
+    "slug": "deploy-nodejs-docker-aws",
+    "title": "Deploying Node.js Applications with Docker and AWS",
+    "date": "2024-07-25",
+    "excerpt": "From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.",
+    "tags": ["Docker", "AWS", "Node.js", "DevOps"],
+    "icon": "bxl-docker",
+    "hue": 205
+  }
+]

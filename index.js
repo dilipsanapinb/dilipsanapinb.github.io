@@ -100,3 +100,107 @@ form.addEventListener('submit', (e) => {
 });
 
 document.getElementById('year').textContent = new Date().getFullYear();
+
+// ----- Interactive terminal -----
+// Answers come from the page itself (projects, skills, articles), so it never drifts out of date.
+(() => {
+  const out = document.getElementById('term-out');
+  const form = document.getElementById('term-form');
+  const input = document.getElementById('term-cmd');
+  if (!out || !form || !input) return;
+
+  const text = (el) => (el?.textContent || '').replace(/\s+/g, ' ').trim();
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const link = (href, label) => `<a href="${esc(href)}"${href.startsWith('http') ? ' target="_blank" rel="noopener"' : ''}>${esc(label)}</a>`;
+
+  const print = (html, cls = '') => {
+    const div = document.createElement('div');
+    div.className = `line ${cls}`.trim();
+    div.innerHTML = html;
+    out.appendChild(div);
+    out.scrollTop = out.scrollHeight;
+  };
+  const echo = (cmd) => {
+    const div = document.createElement('div');
+    div.className = 'line cmd';
+    div.textContent = cmd; // user input: never parsed as HTML
+    out.appendChild(div);
+  };
+
+  const commands = {
+    help: () => [
+      'Available commands:',
+      ...[
+        ['whoami', 'who I am'], ['about', 'a short introduction'], ['experience', 'where I have worked'],
+        ['skills', 'my toolbox'], ['projects', 'things I have built'], ['articles', 'what I have written'],
+        ['contact', 'how to reach me'], ['resume', 'open my resume'], ['theme', 'switch light/dark'], ['clear', 'clear the screen'],
+      ].map(([c, d]) => `  <span class="hl">${c.padEnd(11)}</span><span class="dim">${d}</span>`),
+      '<span class="dim">Tip: use ↑/↓ for history and Tab to complete.</span>',
+    ].join('\n'),
+    whoami: () => `<span class="ok">Dilip Sanap</span>\n${esc(text(document.querySelector('.hero-role')))}\nPune, India`,
+    about: () => esc(text(document.querySelector('#user-detail-intro'))),
+    experience: () => [...document.querySelectorAll('.experience-item')].map((it) =>
+      `<span class="hl">${esc(text(it.querySelector('.experience-title')))}</span>  <span class="dim">${esc(text(it.querySelector('.experience-duration')))}</span>\n` +
+      [...it.querySelectorAll('.work-card h4')].map((h) => `  • ${esc(text(h))}`).join('\n')).join('\n'),
+    skills: () => [...document.querySelectorAll('.skill-group')].map((g) =>
+      `<span class="hl">${esc(text(g.querySelector('h3')).padEnd(22))}</span>${[...g.querySelectorAll('.skills-card-name')].map((n) => esc(text(n))).join(', ')}`).join('\n'),
+    projects: () => [...document.querySelectorAll('.project-card')].map((p) => {
+      const code = p.querySelector('.project-github-link');
+      const live = p.querySelector('.project-deployed-link');
+      return `<span class="hl">${esc(text(p.querySelector('.project-title')))}</span>  <span class="dim">${esc(text(p.querySelector('.project-tech-stack')).replace(/ /g, ' · '))}</span>\n  ` +
+        [code && link(code.href, 'code'), live && link(live.href, text(live).toLowerCase())].filter(Boolean).join('  ');
+    }).join('\n'),
+    articles: () => [...document.querySelectorAll('#articles .article-card-link')].map((a) =>
+      `${link(a.getAttribute('href'), text(a.querySelector('.article-title')))}\n  <span class="dim">${esc(text(a.querySelector('.article-meta')))}</span>`)
+      .concat(`<span class="dim">All articles:</span> ${link('./articles/index.html', 'articles/')}`).join('\n'),
+    contact: () => [
+      `email     ${link('mailto:dilipinbsanap@gmail.com', 'dilipinbsanap@gmail.com')}`,
+      `linkedin  ${link('https://www.linkedin.com/in/dilipsanap028/', 'linkedin.com/in/dilipsanap028')}`,
+      `github    ${link('https://github.com/dilipsanapinb', 'github.com/dilipsanapinb')}`,
+    ].join('\n'),
+    resume: () => { window.open('./Dilip-Sanap-Resume.pdf', '_blank', 'noopener'); return '<span class="ok">Opening resume…</span>'; },
+    theme: () => { themeBtn.click(); return `Theme: <span class="ok">${root.dataset.theme}</span>`; },
+    clear: () => { out.innerHTML = ''; return null; },
+    sudo: (args) => (args.join(' ') === 'hire dilip'
+      ? `<span class="ok">[sudo] permission granted.</span>\nGreat choice. Let's talk: ${link('mailto:dilipinbsanap@gmail.com?subject=Let%27s%20work%20together', 'dilipinbsanap@gmail.com')}`
+      : '<span class="err">dilip is not in the sudoers file. This incident will be reported.</span>\n<span class="dim">Try: sudo hire dilip</span>'),
+    ls: () => 'about  experience  projects  articles  skills  contact  resume.pdf',
+    pwd: () => '/home/dilip/portfolio',
+    date: () => new Date().toString(),
+    echo: (args) => esc(args.join(' ')),
+  };
+  const names = Object.keys(commands);
+
+  const history = [];
+  let pos = 0;
+  const run = (raw) => {
+    const line = raw.trim();
+    echo(line);
+    if (!line) return;
+    history.push(line);
+    pos = history.length;
+    const [name, ...args] = line.split(/\s+/);
+    const fn = commands[name.toLowerCase()];
+    if (!fn) { print(`<span class="err">command not found: ${esc(name)}</span>. Type <span class="hl">help</span> to see what I can do.`); return; }
+    const res = fn(args);
+    if (res !== null && res !== undefined) print(res);
+  };
+
+  form.addEventListener('submit', (e) => { e.preventDefault(); run(input.value); input.value = ''; });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' && history.length) { e.preventDefault(); pos = Math.max(0, pos - 1); input.value = history[pos]; }
+    else if (e.key === 'ArrowDown' && history.length) { e.preventDefault(); pos = Math.min(history.length, pos + 1); input.value = history[pos] || ''; }
+    else if (e.key === 'Tab' && input.value.trim()) {
+      const match = names.filter((n) => n.startsWith(input.value.trim().toLowerCase()));
+      if (match.length) { e.preventDefault(); if (match.length === 1) input.value = match[0] + ' '; else print(match.join('  '), 'dim'); }
+    }
+  });
+  document.querySelectorAll('.terminal-chips button').forEach((b) => b.addEventListener('click', () => run(b.dataset.cmd)));
+  // A click anywhere in the terminal focuses the prompt, except on links or when selecting text.
+  document.getElementById('term').addEventListener('click', (e) => {
+    if (e.target.closest('a, button') || String(window.getSelection())) return;
+    if (window.matchMedia('(hover: hover)').matches) input.focus();
+  });
+
+  print('Welcome! This is an interactive terminal. Type <span class="hl">help</span> to get started.', 'dim');
+})();

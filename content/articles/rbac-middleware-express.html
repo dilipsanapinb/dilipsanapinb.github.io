@@ -1,0 +1,232 @@
+<p>Most applications start with a single <code>isAdmin</code> flag. Then a second kind of user appears, then a third, and soon route handlers are full of checks like <code>if (user.role === 'admin' || user.role === 'manager')</code>. The one you miss when adding a role becomes a security bug.</p>
+<p>On a PTaaS platform I worked on, the Node.js and Express APIs served several kinds of users with different access, and the Next.js and Chakra UI frontend used role-based access control to match. This article shows an RBAC design that stays manageable: permissions as data, an <code>authorize()</code> middleware factory, inheritance, ownership checks, correct 401 and 403 responses, frontend sync and tests. The role names in the examples are illustrative.</p>
+
+<h2 id="roles-and-permissions-as-data">Model roles and permissions as data</h2>
+<p>The key idea is to stop checking roles in route handlers. Routes should check <strong>permissions</strong>, written as <code>resource:action</code> strings such as <code>finding:create</code> or <code>report:publish</code>. Roles are just named bundles of permissions. When a new role arrives, you edit the data, not the routes.</p>
+<pre><code class="language-ts">// rbac/roles.ts
+export type Permission =
+  | 'project:read' | 'project:manage'
+  | 'finding:read' | 'finding:create' | 'finding:update' | 'finding:delete'
+  | 'report:read'  | 'report:publish'
+  | 'user:manage';
+
+interface RoleDef {
+  inherits?: Role[];
+  permissions: Permission[];
+}
+
+export type Role = 'client' | 'tester' | 'manager' | 'admin';
+
+export const ROLES: Record&lt;Role, RoleDef&gt; = {
+  client:  { permissions: ['project:read', 'finding:read', 'report:read'] },
+  tester:  { inherits: ['client'], permissions: ['finding:create', 'finding:update'] },
+  manager: { inherits: ['tester'], permissions: ['finding:delete', 'report:publish', 'project:manage'] },
+  admin:   { inherits: ['manager'], permissions: ['user:manage'] },
+};</code></pre>
+<p>Using a TypeScript union for <code>Permission</code> means a typo in <code>authorize('finding:udpate')</code> is a compile error, not a route that silently denies everyone. You can keep this map in code, as here, or store it in the database if administrators need to define custom roles. Starting in code keeps changes in code review.</p>
+
+<h2 id="role-inheritance">Role hierarchy and inheritance</h2>
+<p>Inheritance saves repetition: a manager can do everything a tester can, plus more. Resolve it once at startup into a flat <code>Set</code> per role. A permission check at request time is then a single set lookup.</p>
+<pre><code class="language-ts">// rbac/resolve.ts
+import { ROLES, type Role, type Permission } from './roles.js';
+
+function resolve(role: Role, seen = new Set&lt;Role&gt;()): Set&lt;Permission&gt; {
+  if (seen.has(role)) throw new Error(`Cycle in role inheritance at "${role}"`);
+  seen.add(role);
+  const def = ROLES[role];
+  const perms = new Set&lt;Permission&gt;(def.permissions);
+  for (const parent of def.inherits ?? []) {
+    for (const p of resolve(parent, new Set(seen))) perms.add(p);
+  }
+  return perms;
+}
+
+export const ROLE_PERMISSIONS: ReadonlyMap&lt;Role, ReadonlySet&lt;Permission&gt;&gt; = new Map(
+  (Object.keys(ROLES) as Role[]).map((r) =&gt; [r, resolve(r)]),
+);
+
+export function permissionsFor(roles: Role[]): Set&lt;Permission&gt; {
+  const out = new Set&lt;Permission&gt;();
+  for (const r of roles) for (const p of ROLE_PERMISSIONS.get(r) ?? []) out.add(p);
+  return out;
+}</code></pre>
+<p>The cycle check runs at startup, so a bad change to the role map crashes the server on boot instead of causing a stack overflow on some request later. <code>permissionsFor</code> also accepts several roles per user.</p>
+<aside class="callout tip">Keep the hierarchy shallow. Two or three levels are easy to reason about. If you find yourself building deep trees with exceptions, that is a sign some checks belong in resource-level policies instead, covered below.</aside>
+
+<h2 id="authorize-middleware">The authorize() middleware factory</h2>
+<p>There are two middlewares with two different jobs. <code>authenticate</code> establishes who the caller is. <code>authorize(permission)</code> decides whether they may proceed. Keeping them separate is what makes 401 and 403 come out right.</p>
+<pre><code class="language-ts">// rbac/middleware.ts
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
+import { jwtVerify } from 'jose';
+import { permissionsFor } from './resolve.js';
+import type { Permission, Role } from './roles.js';
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: { id: string; roles: Role[]; permissions: Set&lt;Permission&gt; };
+    }
+  }
+}
+
+const secret = new TextEncoder().encode(process.env.JWT_SECRET);
+
+export const authenticate: RequestHandler = async (req, res, next) =&gt; {
+  const header = req.get('authorization');
+  if (!header?.startsWith('Bearer ')) return next(); // anonymous; authorize() decides
+  try {
+    const { payload } = await jwtVerify(header.slice(7), secret, { algorithms: ['HS256'] });
+    const user = await loadActiveUser(String(payload.sub)); // roles from the DB, not the token
+    if (!user) return unauthorized(res);
+    req.user = { id: user.id, roles: user.roles, permissions: permissionsFor(user.roles) };
+    next();
+  } catch {
+    unauthorized(res);
+  }
+};
+
+function unauthorized(res: Response) {
+  res.set('WWW-Authenticate', 'Bearer').status(401).json({ error: 'Authentication required' });
+}
+
+export function authorize(...required: Permission[]): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) =&gt; {
+    if (!req.user) return unauthorized(res);
+    const ok = required.every((p) =&gt; req.user!.permissions.has(p));
+    if (!ok) return res.status(403).json({ error: 'Forbidden' });
+    next();
+  };
+}
+
+// app.ts: usage reads like documentation
+import express from 'express';
+
+const app = express();
+app.use(express.json());
+app.use(authenticate);
+
+app.get('/projects/:projectId/findings', authorize('finding:read'), listFindings);
+app.post('/projects/:projectId/findings', authorize('finding:create'), createFinding);
+app.patch('/findings/:findingId', authorize('finding:update'), updateFinding);
+app.post('/reports/:reportId/publish', authorize('report:publish'), publishReport);
+app.delete('/users/:userId', authorize('user:manage'), deleteUser);</code></pre>
+<p>The rules for status codes:</p>
+<ul>
+<li><strong>401 Unauthorized</strong> means "I do not know who you are": no token, an invalid token, or an expired one. The client should log in again. Include a <code>WWW-Authenticate</code> header, as <a href="https://www.rfc-editor.org/rfc/rfc9110#name-401-unauthorized">RFC 9110</a> requires.</li>
+<li><strong>403 Forbidden</strong> means "I know who you are, and you may not do this". Logging in again will not help, so the client should not redirect to the login page.</li>
+</ul>
+<p>Getting this wrong causes real UX bugs: a frontend that treats every 403 as "session expired" logs users out whenever they click a button they lack permission for.</p>
+<p>Two more details. Roles come from the database, not the token, so revoking a role takes effect on the next request rather than when the token expires. And the response body says "Forbidden", nothing more. Do not tell the caller which permission they are missing; that helps an attacker map your permission model.</p>
+
+<h2 id="ownership-checks">Resource-level checks that RBAC cannot express</h2>
+<p>RBAC answers "can a tester update findings?". It cannot answer "can <em>this</em> tester update <em>this</em> finding?". In a PTaaS setting, a tester works on some projects, not all, and a client must never see another client's findings. A role check alone would let any tester edit any finding. That is an IDOR vulnerability; <a href="https://owasp.org/Top10/A01_2021-Broken_Access_Control/">OWASP lists broken access control</a> as the top web application risk.</p>
+<p>So permission checks have two layers: the role-based gate at the route, then a resource policy that looks at the actual object. The cleanest way I have found is to make the data query itself scoped to what the user may access.</p>
+<pre><code class="language-ts">// findings/routes.ts (MongoDB with Mongoose)
+import type { Request, Response } from 'express';
+import { Finding } from './model.js';
+import { accessibleProjectIds } from '../projects/access.js';
+
+export async function updateFinding(req: Request, res: Response) {
+  const user = req.user!; // authorize('finding:update') already ran
+  const projectIds = await accessibleProjectIds(user); // assignments or org membership
+
+  const finding = await Finding.findOne({
+    _id: req.params.findingId,
+    projectId: { $in: projectIds },
+  });
+  if (!finding) return res.status(404).json({ error: 'Not found' });
+
+  // Extra rule: testers may edit only their own drafts; managers may edit any.
+  const isManager = user.permissions.has('finding:delete');
+  if (!isManager &amp;&amp; (finding.authorId !== user.id || finding.state !== 'draft')) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  finding.set(pick(req.body, ['title', 'description', 'severity']));
+  await finding.save();
+  res.json(finding);
+}</code></pre>
+<p>Several things are deliberate here:</p>
+<ul>
+<li><strong>Scope in the query.</strong> The project filter is part of <code>findOne</code>. There is no window where an unauthorised document is loaded and a forgotten <code>if</code> lets it through.</li>
+<li><strong>404 for invisible objects.</strong> If the caller cannot see a finding, they get the same answer as for a finding that does not exist. A 403 here would confirm that the id is real.</li>
+<li><strong>403 for visible but not editable.</strong> The tester can see this finding, so hiding it gains nothing. Telling them they may not edit it is honest.</li>
+<li><strong>Allowlist the update fields.</strong> <code>pick</code> stops a tester from changing <code>authorId</code> or <code>projectId</code> through the request body (mass assignment).</li>
+</ul>
+<p>When the same rule is needed in several handlers, move it into a policy function such as <code>canEditFinding(user, finding)</code> and unit-test it on its own.</p>
+
+<h2 id="frontend-sync">Keeping the frontend in sync</h2>
+<p>Users should not see buttons they cannot use. Copying role logic into the frontend makes the two drift apart. Instead, the server sends the resolved permissions and the UI only asks "does the user have <code>finding:create</code>?".</p>
+<p>A <code>GET /me</code> route guarded by <code>authorize()</code> with no arguments (any logged-in user) returns <code>{ id, roles, permissions: [...req.user.permissions] }</code>. On the Next.js side, a small context and hook keep components simple:</p>
+<pre><code class="language-tsx">'use client';
+import { createContext, useContext, type ReactNode } from 'react';
+import { Button } from '@chakra-ui/react';
+
+const PermissionsContext = createContext&lt;ReadonlySet&lt;string&gt;&gt;(new Set());
+
+export function PermissionsProvider({ permissions, children }: {
+  permissions: string[];
+  children: ReactNode;
+}) {
+  return (
+    &lt;PermissionsContext.Provider value={new Set(permissions)}&gt;
+      {children}
+    &lt;/PermissionsContext.Provider&gt;
+  );
+}
+
+export function useCan(permission: string): boolean {
+  return useContext(PermissionsContext).has(permission);
+}
+
+export function NewFindingButton({ onClick }: { onClick: () =&gt; void }) {
+  const canCreate = useCan('finding:create');
+  if (!canCreate) return null;
+  return &lt;Button colorScheme="blue" onClick={onClick}&gt;New finding&lt;/Button&gt;;
+}</code></pre>
+<p>Be clear about what this is: user experience, not security. Anyone can call the API with <code>curl</code>; the server remains the only authority. The UI also cannot know ownership rules for every object in advance, so it must handle a 403 gracefully even when the button was visible, for example by showing a toast instead of crashing or redirecting to login.</p>
+<aside class="callout warn">Do not put permissions in a long-lived JWT for the frontend to read and trust. Fetch them from <code>/me</code> and refresh them when the user's roles change, otherwise the UI and server will disagree after a role update.</aside>
+
+<h2 id="testing-rbac">Testing RBAC</h2>
+<p>Access control is exactly the kind of code where a missing test means a vulnerability nobody notices. I test it at three levels:</p>
+<ol>
+<li><strong>Role resolution.</strong> Unit-test that each role has exactly the permissions you expect, including inherited ones. A snapshot of the resolved map catches accidental changes to the hierarchy in code review.</li>
+<li><strong>Route gates.</strong> For each protected route, assert 401 without a token, 403 with an under-privileged role and success with the right role.</li>
+<li><strong>Ownership.</strong> Assert that a user from one project or organisation gets 404 for another's resources, through every route that takes an id.</li>
+</ol>
+<pre><code class="language-ts">import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { app } from '../app.js';
+import { tokenFor, seed } from './helpers.js';
+
+const { findingInProjectA } = await seed();
+
+const cases = [
+  { who: 'anonymous',            token: null,                       status: 401 },
+  { who: 'client',               token: await tokenFor('clientA'),  status: 403 },
+  { who: 'tester not on project',token: await tokenFor('testerB'),  status: 404 },
+  { who: 'assigned tester',      token: await tokenFor('testerA'),  status: 200 },
+];
+
+for (const c of cases) {
+  test(`PATCH finding as ${c.who} -&gt; ${c.status}`, async () =&gt; {
+    const req = request(app)
+      .patch(`/findings/${findingInProjectA.id}`)
+      .send({ title: 'Updated title' });
+    if (c.token) req.set('Authorization', `Bearer ${c.token}`);
+    const res = await req;
+    assert.equal(res.status, c.status);
+  });
+}</code></pre>
+<p>Table-driven tests like this make gaps obvious. A reviewer sees the whole access matrix at a glance. A further safeguard is a test that walks the Express router and fails if any non-public route lacks an <code>authorize</code> middleware.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Check permissions (<code>resource:action</code>) in routes, not roles. Roles are data that map to permissions.</li>
+<li>Resolve role inheritance once at startup into sets, and fail fast on cycles.</li>
+<li>Separate <code>authenticate</code> from <code>authorize</code>: 401 means unknown caller, 403 means known but not allowed.</li>
+<li>RBAC cannot express ownership. Scope data queries to what the user may access and return 404 for invisible objects.</li>
+<li>Send resolved permissions to the UI to hide actions, but keep the server as the only authority.</li>
+<li>Test the access matrix with table-driven tests for every role and every route that takes an id.</li>
+</ul>

@@ -1,0 +1,198 @@
+<p>GraphQL makes it easy for clients to ask for exactly what they need. It also makes it easy for one innocent-looking query to fire hundreds of SQL statements, scan a whole table, or hold every database connection you have. The flexibility moves performance work from the client to you.</p>
+<p>I built the GraphQL API for a bug bounty platform on PostgreSQL. This article covers the practices that kept it fast as data grew: designing the schema from use cases, solving N+1 with DataLoader, keyset pagination with the Relay connection shape, indexes that match real queries, connection pooling with <code>pg</code>, and limiting what a single query can cost.</p>
+
+<h2 id="design-from-use-cases">Design the schema from use cases, not tables</h2>
+<p>The tempting first step is to generate a type for every table and a field for every column. That leaks your storage model into a public contract. Join tables become types, internal flags become fields, and every later database change turns into a breaking API change.</p>
+<p>Start from the screens and the questions clients ask instead. "Show a program's newest reports, with the researcher's handle and severity." "Show my reports that need action." Each use case becomes a field with exactly the arguments it needs.</p>
+<pre><code class="language-graphql">type Query {
+  program(id: ID!): Program
+  myReports(status: ReportStatus, first: Int = 20, after: String): ReportConnection!
+}
+
+type Program {
+  id: ID!
+  name: String!
+  reports(first: Int = 20, after: String, severity: Severity): ReportConnection!
+}
+
+type Report {
+  id: ID!
+  title: String!
+  severity: Severity!
+  status: ReportStatus!
+  submittedAt: String!
+  researcher: Researcher!
+}
+
+type ReportConnection {
+  edges: [ReportEdge!]!
+  pageInfo: PageInfo!
+}
+
+type ReportEdge {
+  cursor: String!
+  node: Report!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}</code></pre>
+<p>A few rules I follow. Every list is a connection with a bounded <code>first</code>, never a plain array that can grow forever. Fields that cost a lot, such as aggregates, are explicit and named for what they do. Authorization is checked in the resolver or a layer below it, per object, not only at the top-level query. A researcher who can see a program must still not see another researcher's report through a nested field.</p>
+
+<h2 id="n-plus-one-and-dataloader">The N+1 problem and DataLoader</h2>
+<p>Resolvers run per field, per object. Take a query that asks for a program's first 50 reports and, for each one, <code>researcher { handle }</code>. A naive <code>Report.researcher</code> resolver runs <code>SELECT * FROM researchers WHERE id = $1</code> once per report. That is one query for the reports and 50 more for researchers: N+1. It looks fine in development with five rows and falls over in production.</p>
+<p><a href="https://github.com/graphql/dataloader">DataLoader</a> fixes this by collecting every <code>load(id)</code> call made in the same tick of the event loop and passing them to one batch function. It also caches results for the life of the loader, so the same researcher is fetched once even if they appear twice.</p>
+<pre><code class="language-ts">// loaders.ts
+import DataLoader from 'dataloader';
+import type { Pool } from 'pg';
+
+export function createLoaders(pool: Pool) {
+  return {
+    researcherById: new DataLoader&lt;string, Researcher | null&gt;(async (ids) =&gt; {
+      const { rows } = await pool.query&lt;Researcher&gt;(
+        'SELECT id, handle, reputation FROM researchers WHERE id = ANY($1::uuid[])',
+        [ids],
+      );
+      const byId = new Map(rows.map((r) =&gt; [r.id, r]));
+      // Must return results in the same order as the keys, same length
+      return ids.map((id) =&gt; byId.get(id) ?? null);
+    }),
+  };
+}
+
+// resolvers.ts
+export const resolvers = {
+  Report: {
+    researcher: (report, _args, ctx) =&gt; ctx.loaders.researcherById.load(report.researcherId),
+  },
+};
+
+// server.ts (the ApolloServer setup is shown in the cost section below)
+await startStandaloneServer(server, {
+  context: async ({ req }) =&gt; {
+    const user = await authenticate(req);
+    return { user, loaders: createLoaders(pool) }; // fresh per request
+  },
+});</code></pre>
+<p>Two details are easy to get wrong. First, the batch function must return an array of the same length and order as the keys. SQL does not preserve the order of <code>ANY()</code>, so map the rows back by id. Second, create the loaders per request, in the GraphQL context, as the server snippet does.</p>
+<aside class="callout warn">A DataLoader shared across requests is a data leak waiting to happen. Its cache would return an object loaded for one user to another user, skipping any per-user filtering, and it would never see updates. One loader set per request, always.</aside>
+
+<h2 id="keyset-pagination">Cursor-based (keyset) pagination</h2>
+<p><code>LIMIT 20 OFFSET 10000</code> looks harmless, but PostgreSQL still has to produce and throw away the first 10,000 rows. Deep pages get slower and slower. Offsets also skip or repeat rows when new data arrives between page loads, which happens constantly on a busy report queue.</p>
+<p>Keyset pagination remembers where the last page ended and asks for rows after that point. The sort key must be unique, so combine the sort column with the primary key as a tie-breaker. The cursor is just those two values, encoded so clients treat it as opaque.</p>
+<pre><code class="language-ts">const encodeCursor = (r: { submitted_at: Date; id: string }) =&gt;
+  Buffer.from(JSON.stringify([r.submitted_at.toISOString(), r.id])).toString('base64url');
+
+const decodeCursor = (c: string): [string, string] =&gt;
+  JSON.parse(Buffer.from(c, 'base64url').toString('utf8'));
+
+export async function programReports(pool: Pool, programId: string, first = 20, after?: string) {
+  const limit = Math.min(Math.max(first, 1), 100); // clamp: never trust the client
+  const params: unknown[] = [programId, limit + 1];
+  let where = 'program_id = $1';
+
+  if (after) {
+    const [ts, id] = decodeCursor(after);
+    params.push(ts, id);
+    where += ' AND (submitted_at, id) &lt; ($3::timestamptz, $4::uuid)';
+  }
+
+  const { rows } = await pool.query(
+    `SELECT id, title, severity, status, submitted_at, researcher_id
+       FROM reports
+      WHERE ${where}
+      ORDER BY submitted_at DESC, id DESC
+      LIMIT $2`,
+    params,
+  );
+
+  const hasNextPage = rows.length &gt; limit;
+  const page = rows.slice(0, limit);
+  return {
+    edges: page.map((r) =&gt; ({ cursor: encodeCursor(r), node: r })),
+    pageInfo: { hasNextPage, endCursor: page.length ? encodeCursor(page.at(-1)!) : null },
+  };
+}</code></pre>
+<p>The row comparison <code>(submitted_at, id) &lt; ($3, $4)</code> is the core of it. It means "strictly after the last row in this sort order", and PostgreSQL can answer it with an index seek. Fetching <code>limit + 1</code> rows tells you whether there is a next page without a separate <code>COUNT(*)</code>, which is expensive on large tables. Note that the dynamic part of the SQL is only a fixed string; every value still goes through a parameter.</p>
+<p>The trade-off is that keyset pagination cannot jump to "page 37". For feeds, queues and infinite scroll that is fine. If an admin screen really needs numbered pages, keep offsets there and cap how deep they can go.</p>
+
+<h2 id="indexes-that-match-queries">Indexes that match the queries</h2>
+<p>An index helps only when it matches how the query filters and sorts. For the query above, filter by <code>program_id</code>, then order by <code>submitted_at DESC, id DESC</code>. A composite index in that exact order lets PostgreSQL walk straight to the right spot and read rows already sorted.</p>
+<pre><code class="language-sql">CREATE INDEX CONCURRENTLY reports_program_submitted_idx
+  ON reports (program_id, submitted_at DESC, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, title, severity, status, submitted_at, researcher_id
+  FROM reports
+ WHERE program_id = '9b1c...'
+   AND (submitted_at, id) &lt; ('2026-05-01T10:00:00Z', 'f3a2...')
+ ORDER BY submitted_at DESC, id DESC
+ LIMIT 21;
+
+-- Illustrative output after the index:
+-- Limit  (actual time=0.041..0.090 rows=21 loops=1)
+--   -&gt;  Index Scan using reports_program_submitted_idx on reports
+--         Index Cond: ((program_id = '9b1c...') AND (ROW(submitted_at, id) &lt; ROW(...)))
+--         Buffers: shared hit=24
+-- Planning Time: 0.180 ms
+-- Execution Time: 0.120 ms</code></pre>
+<p>Without the index you typically see a <code>Seq Scan</code> or <code>Bitmap Heap Scan</code> followed by a <code>Sort</code> node, with many more buffers read. That is the signal to look for. Read <code>EXPLAIN ANALYZE</code> output on production-sized data, because the planner chooses differently on a table with 100 rows. The <a href="https://www.postgresql.org/docs/current/using-explain.html">PostgreSQL docs on EXPLAIN</a> explain each node well.</p>
+<p>Some habits that help:</p>
+<ul>
+<li>Index foreign keys you join or filter on. PostgreSQL does not create them automatically.</li>
+<li>Use <code>CREATE INDEX CONCURRENTLY</code> on live tables so writes are not blocked. It cannot run inside a transaction, so plan migrations for it.</li>
+<li>Consider partial indexes for hot subsets, such as <code>WHERE status = 'triage'</code> for a triage queue.</li>
+<li>Every index slows writes and uses disk. Remove ones that <code>pg_stat_user_indexes</code> shows are never scanned.</li>
+</ul>
+
+<h2 id="connection-pooling">Connection pooling with pg Pool</h2>
+<p>Each PostgreSQL connection is a separate server process with its own memory. Opening one per request is slow, and a traffic spike can exhaust <code>max_connections</code> and take the database down for everyone. Use one <code>Pool</code> per process and share it.</p>
+<pre><code class="language-ts">// db.ts
+import pg from 'pg';
+
+export const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 10,                        // per process, not per cluster
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 2_000, // fail fast instead of queueing forever
+  statement_timeout: 5_000,       // server-side cap on any single statement
+});
+
+pool.on('error', (err) =&gt; {
+  // Errors on idle clients; without this handler the process crashes
+  console.error('pg pool error', err);
+});</code></pre>
+<p>Size the pool from the database side. If PostgreSQL allows 100 connections and you run 8 API pods, each pod gets well under 12, with room left for migrations, workers and admin tools. A bigger pool is not faster; past a point the database just context-switches more. In Kubernetes, where pod counts change, a server-side pooler such as PgBouncer in transaction mode keeps the total stable.</p>
+<p>For transactions, check out a client with <code>pool.connect()</code>, run <code>BEGIN</code> and <code>COMMIT</code> on that same client, and always call <code>client.release()</code> in a <code>finally</code> block. A leaked client is the most common cause of a pool that slowly runs dry.</p>
+
+<h2 id="limiting-query-cost">Limiting query cost</h2>
+<p>A public GraphQL endpoint accepts arbitrary queries, including deeply nested or huge ones. Treat that as an attack surface. The <a href="https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html">OWASP GraphQL Cheat Sheet</a> lists the controls; these are the ones I consider the minimum.</p>
+<ul>
+<li><strong>Depth limit.</strong> Reject queries nested deeper than your real screens need. This blocks cycles like <code>program { reports { program { reports ... } } }</code>.</li>
+<li><strong>Page size caps.</strong> Clamp <code>first</code> in the resolver, as in the pagination code. Never return an unbounded list.</li>
+<li><strong>Cost analysis.</strong> Give each field a cost and multiply by page sizes. Reject a query whose estimated cost is over a budget before executing it.</li>
+<li><strong>Timeouts.</strong> <code>statement_timeout</code> on the database and a request timeout on the server put a ceiling on anything you missed.</li>
+<li><strong>Introspection.</strong> Disable it in production unless the API is meant to be public, and limit batched operations per request.</li>
+</ul>
+<pre><code class="language-ts">import { ApolloServer } from '@apollo/server';
+import { startStandaloneServer } from '@apollo/server/standalone';
+import depthLimit from 'graphql-depth-limit';
+
+const server = new ApolloServer({
+  typeDefs,
+  resolvers,
+  introspection: process.env.NODE_ENV !== 'production',
+  validationRules: [depthLimit(8)],
+});</code></pre>
+<p>Validation rules run before any resolver, so a rejected query never touches the database. For first-party clients, persisted queries go further: the server only runs operations it already knows by hash.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Design types and fields around use cases, and check authorization per object, including nested fields.</li>
+<li>Solve N+1 with DataLoader, return results in key order, and create loaders per request.</li>
+<li>Use keyset pagination with a unique sort key, fetch <code>limit + 1</code>, and clamp page sizes.</li>
+<li>Build composite indexes that match the filter and sort, and verify them with <code>EXPLAIN ANALYZE</code> on realistic data.</li>
+<li>Share one <code>pg</code> Pool per process, size it from the database's limits, and set statement timeouts.</li>
+<li>Limit depth, page size and cost before execution. A flexible API needs explicit limits.</li>
+</ul>

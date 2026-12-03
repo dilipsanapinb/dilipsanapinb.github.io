@@ -1,0 +1,211 @@
+<p>Clients of a penetration-testing service do not read findings in a dashboard. They want a PDF report they can hand to auditors and management. On a PTaaS platform I worked on, I built the service that produces those reports, and some of them run past 1,000 pages. Later I built a similar automated report service for a bug bounty platform. Both use a headless browser to turn HTML into PDF.</p>
+<p>A headless browser is the right tool because you get real CSS layout, web fonts, tables and syntax-highlighted code for free. But the jump from "it works for a 5-page sample" to "it reliably produces a 1,000-page report under load" is where most of the work is. This article covers the basic flow, print CSS, browser reuse, the specific problems of very large documents, password protection, and how to choose between Playwright and Puppeteer.</p>
+
+<h2 id="the-basic-flow">The basic flow: template, page, PDF</h2>
+<p>The pipeline has three steps. Render your data into an HTML string with any template engine (or React's <code>renderToStaticMarkup</code>). Load that HTML into a browser page. Call <code>page.pdf()</code>.</p>
+<pre><code class="language-ts">import { chromium } from 'playwright';
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+
+await page.setContent(html, { waitUntil: 'networkidle' });
+await page.evaluate(() =&gt; document.fonts.ready);
+
+const pdf = await page.pdf({
+  format: 'A4',
+  printBackground: true,
+  margin: { top: '25mm', bottom: '20mm', left: '15mm', right: '15mm' },
+  displayHeaderFooter: true,
+  headerTemplate: `
+    &lt;div style="font-size:8px;width:100%;padding:0 15mm;color:#666;"&gt;
+      &lt;span class="title"&gt;&lt;/span&gt;
+    &lt;/div&gt;`,
+  footerTemplate: `
+    &lt;div style="font-size:8px;width:100%;text-align:center;color:#666;"&gt;
+      Page &lt;span class="pageNumber"&gt;&lt;/span&gt; of &lt;span class="totalPages"&gt;&lt;/span&gt;
+    &lt;/div&gt;`,
+});
+
+await page.close();
+await browser.close();</code></pre>
+<p>Some notes on the options, because each one has bitten me:</p>
+<ul>
+<li><strong><code>printBackground</code></strong> is off by default. Without it, coloured severity badges and table stripes disappear.</li>
+<li><strong>Header and footer templates</strong> are rendered in a separate context. They do not see your page stylesheet, so styles must be inline, and the default font size is tiny. Chromium fills elements with the classes <code>pageNumber</code>, <code>totalPages</code>, <code>title</code>, <code>date</code> and <code>url</code>.</li>
+<li><strong>Margins</strong> must leave room for the header and footer. They are drawn inside the margin area; with zero margin they are invisible.</li>
+<li><strong><code>setContent</code> vs <code>goto</code></strong>: <code>setContent</code> is simplest. If the HTML references relative assets, serve it from an internal URL and use <code>page.goto()</code> instead, or inline the assets, so the browser can resolve them.</li>
+</ul>
+
+<h2 id="css-for-print">CSS for print</h2>
+<p>Most layout problems in generated PDFs are CSS problems. Chromium honours the CSS paged media rules that matter for reports.</p>
+<pre><code class="language-ts">// Injected into the report template's &lt;style&gt; tag
+export const printCss = `
+  @page {
+    size: A4;
+    margin: 25mm 15mm 20mm 15mm;
+  }
+
+  .chapter       { break-before: page; }          /* each section on a new page */
+  h2, h3         { break-after: avoid; }          /* no heading stranded at page bottom */
+  .finding-meta,
+  figure,
+  tr             { break-inside: avoid; }         /* keep small blocks together */
+  thead          { display: table-header-group; } /* repeat table headers */
+  pre            { white-space: pre-wrap; word-break: break-word; }
+`;</code></pre>
+<p>If you define the page size and margins in <code>@page</code>, pass <code>preferCSSPageSize: true</code> to <code>page.pdf()</code> so the CSS wins over the <code>format</code> option. Keep one source of truth.</p>
+<p>Be careful with <code>break-inside: avoid</code>. Apply it to small blocks only. Put it on a whole finding that is longer than a page and Chromium cannot honour it, and you can end up with large blank gaps. Long <code>pre</code> blocks with HTTP requests are the other common issue: without <code>pre-wrap</code> they run off the right edge of the page, because there is no horizontal scrolling on paper.</p>
+
+<h2 id="reusing-the-browser">Reusing one browser and a small page pool</h2>
+<p>Launching Chromium takes a noticeable amount of time and memory. Launching one per request does not scale. The standard design is one long-lived browser per worker process, with a small limit on how many PDFs render at once.</p>
+<p>I use a fresh browser context per job rather than reusing pages. A context is cheap, it isolates cookies and storage between reports, and closing it frees everything the job allocated. The pool is really a concurrency limit.</p>
+<pre><code class="language-ts">import { chromium, type Browser, type Page } from 'playwright';
+
+export class PdfRenderer {
+  private browser: Browser | null = null;
+  private active = 0;
+  private waiters: Array&lt;() =&gt; void&gt; = [];
+
+  constructor(private readonly maxConcurrent = 4) {}
+
+  private async getBrowser(): Promise&lt;Browser&gt; {
+    if (!this.browser || !this.browser.isConnected()) {
+      this.browser = await chromium.launch();
+    }
+    return this.browser;
+  }
+
+  private async acquire(): Promise&lt;void&gt; {
+    if (this.active &lt; this.maxConcurrent) { this.active++; return; }
+    await new Promise&lt;void&gt;((resolve) =&gt; this.waiters.push(resolve));
+  }
+
+  private release(): void {
+    const next = this.waiters.shift();
+    if (next) next(); // hand the slot over directly
+    else this.active--;
+  }
+
+  async render&lt;T&gt;(job: (page: Page) =&gt; Promise&lt;T&gt;): Promise&lt;T&gt; {
+    await this.acquire();
+    const browser = await this.getBrowser();
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(120_000);
+      return await job(page);
+    } finally {
+      await context.close();
+      this.release();
+    }
+  }
+
+  async close(): Promise&lt;void&gt; {
+    await this.browser?.close();
+  }
+}</code></pre>
+<p>The <code>isConnected()</code> check matters. Chromium can crash, especially when it runs out of memory, and without the check every following job fails until the process restarts. Pick the concurrency limit from measured memory, not CPU count. A large report can take hundreds of megabytes on its own. In Docker, also give the container enough shared memory (or launch Chromium with <code>--disable-dev-shm-usage</code>), because the default <code>/dev/shm</code> is small and Chromium crashes in confusing ways when it fills up.</p>
+<aside class="callout tip">Run PDF generation in a separate worker behind a queue, not inside your API process. A heavy report should never slow down normal API requests, and a Chromium crash should not take the API with it.</aside>
+
+<h2 id="very-large-reports">Very large reports: 1,000+ pages</h2>
+<p>Everything above works for small documents. Reports with 1,000 pages introduce new failure modes.</p>
+<h3 id="memory-and-timeouts">Memory and timeouts</h3>
+<p>Chromium lays out the entire document before it prints, and the PDF is returned as one buffer. Both the browser and your Node process hold a lot of data at the peak. Default timeouts are also too short: the print step alone can take minutes. In Playwright, raise the page's default timeout as shown above. In Puppeteer, <code>page.pdf()</code> accepts a <code>timeout</code> option, and you may also need <code>protocolTimeout</code> on <code>puppeteer.launch()</code>, because the underlying DevTools call can outlast its default.</p>
+<h3 id="waiting-for-fonts-and-images">Waiting for fonts and images</h3>
+<p><code>networkidle</code> is a heuristic. For reports full of screenshots, I wait explicitly: fonts loaded, and every image complete. Missing this produces PDFs with blank boxes where evidence should be, and it happens only sometimes, which is the worst kind of bug.</p>
+<pre><code class="language-ts">await page.setContent(html, { waitUntil: 'load' });
+await page.evaluate(async () =&gt; {
+  await document.fonts.ready;
+  await Promise.all(
+    Array.from(document.images)
+      .filter((img) =&gt; !img.complete)
+      .map((img) =&gt; new Promise((resolve) =&gt; {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      })),
+  );
+});</code></pre>
+<p>Images on <code>loading="lazy"</code> may never load in a headless print, so render report HTML without lazy loading. Also check the error case: an image that fails should resolve the wait, but you probably want to log it, because a report with a missing screenshot is a defective report.</p>
+<h3 id="split-and-merge">Splitting into chunks and merging with pdf-lib</h3>
+<p>The most reliable fix for huge documents is to not print them in one go. Render each chapter, or each batch of findings, as its own PDF, then merge. Each chunk is small enough to lay out quickly, a failure retries only one chunk, and chunks can render in parallel within your concurrency limit.</p>
+<p>The catch is page numbering. In each chunk, <code>pageNumber</code> and <code>totalPages</code> restart from 1. The solution is to print chunks without the footer and stamp page numbers after merging. <a href="https://github.com/Hopding/pdf-lib">pdf-lib</a> does both.</p>
+<pre><code class="language-ts">import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+
+export async function mergeAndNumber(chunks: Uint8Array[]): Promise&lt;Uint8Array&gt; {
+  const out = await PDFDocument.create();
+
+  for (const bytes of chunks) {
+    const src = await PDFDocument.load(bytes);
+    const pages = await out.copyPages(src, src.getPageIndices());
+    for (const p of pages) out.addPage(p);
+  }
+
+  const font = await out.embedFont(StandardFonts.Helvetica);
+  const total = out.getPageCount();
+  out.getPages().forEach((page, i) =&gt; {
+    const label = `Page ${i + 1} of ${total}`;
+    const size = 8;
+    const width = font.widthOfTextAtSize(label, size);
+    page.drawText(label, {
+      x: (page.getWidth() - width) / 2,
+      y: 20,
+      size,
+      font,
+      color: rgb(0.4, 0.4, 0.4),
+    });
+  });
+
+  return out.save();
+}</code></pre>
+<p>pdf-lib keeps the whole document in memory, which is fine for most reports. For the very largest ones, a native tool such as qpdf can merge with less overhead (<code>qpdf --empty --pages a.pdf b.pdf -- out.pdf</code>). A table of contents with page numbers also has to be built in a second pass once you know where each chapter landed.</p>
+
+<h2 id="password-protection">Password protection</h2>
+<p>Pentest reports contain sensitive vulnerability details, so clients often ask for password-protected PDFs. Chromium cannot do this: <code>page.pdf()</code> has no encryption option. The approach is to generate the PDF, then encrypt it with a dedicated tool. I use <a href="https://github.com/qpdf/qpdf">qpdf</a> with AES-256.</p>
+<p>The command is <code>qpdf --encrypt --user-password=OPEN_PW --owner-password=OWNER_PW --bits=256 --print=full --modify=none -- report.pdf report-protected.pdf</code>. It sets AES-256 encryption, allows printing and blocks edits.</p>
+<p>From Node, call it with <code>execFile</code>, never <code>exec</code>. <code>execFile</code> passes arguments as an array without a shell, so a password containing quotes or semicolons cannot inject a command.</p>
+<pre><code class="language-ts">import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+
+const run = promisify(execFile);
+
+export async function encryptPdf(input: string, output: string, userPassword: string) {
+  const ownerPassword = randomBytes(24).toString('base64url');
+  await run('qpdf', [
+    '--encrypt',
+    `--user-password=${userPassword}`,
+    `--owner-password=${ownerPassword}`,
+    '--bits=256',
+    '--print=full',
+    '--modify=none',
+    '--',
+    input,
+    output,
+  ], { timeout: 120_000 });
+}</code></pre>
+<aside class="callout warn">Command-line arguments are visible to other users on the same host through the process list. In a single-purpose container that is usually acceptable; on a shared host, have qpdf read its arguments from a temporary file (qpdf supports <code>@file</code> arguments) created with mode 0600 and deleted straight after. Never log the password, and deliver it to the client through a separate channel from the PDF.</aside>
+<p>Delete the unencrypted intermediate file as soon as the encrypted one is written, and write both to a private temporary directory, not a shared path.</p>
+
+<h2 id="playwright-vs-puppeteer">Playwright or Puppeteer?</h2>
+<p>For PDF generation specifically, both drive the same Chromium print engine, so output quality is the same. The <code>page.pdf()</code> options are nearly identical. PDF output works only in Chromium in both libraries; Firefox and WebKit cannot print to PDF through these APIs.</p>
+<table>
+<thead><tr><th>Concern</th><th>Playwright</th><th>Puppeteer</th></tr></thead>
+<tbody>
+<tr><td>Already used for E2E tests</td><td>Reuse the same dependency and knowledge</td><td>Extra dependency</td></tr>
+<tr><td>Isolation per job</td><td>Browser contexts are a first-class concept</td><td><code>browser.createBrowserContext()</code>, also fine</td></tr>
+<tr><td>Streaming output</td><td>Returns a buffer</td><td><code>page.createPDFStream()</code> available</td></tr>
+<tr><td>Timeout control</td><td>Page default timeouts</td><td><code>timeout</code> on <code>pdf()</code> plus <code>protocolTimeout</code></td></tr>
+<tr><td>Wait conditions</td><td><code>networkidle</code></td><td><code>networkidle0</code> / <code>networkidle2</code></td></tr>
+</tbody>
+</table>
+<p>My rule: if the team already uses Playwright for testing, use Playwright for PDFs too and keep one browser stack. If you need streaming for very large output or want the tightest control over the DevTools protocol, Puppeteer is a good fit. Either way, the hard parts (print CSS, waiting for assets, chunking, encryption) are the same.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Use <code>printBackground</code>, margins that fit the header and footer, and inline styles in the templates.</li>
+<li>Control layout with <code>@page</code> and <code>break-*</code> rules, applied to small blocks only.</li>
+<li>Keep one browser per worker, a fresh context per job, and a concurrency limit based on memory.</li>
+<li>Wait explicitly for fonts and images before printing.</li>
+<li>Split very large reports into chunks, merge with pdf-lib, and stamp page numbers after the merge.</li>
+<li>Chromium cannot encrypt PDFs. Encrypt afterwards with qpdf through <code>execFile</code>, and never log passwords.</li>
+</ul>

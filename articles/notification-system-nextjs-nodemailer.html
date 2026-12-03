@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Building Scalable Notification Systems with Next.js &amp; Nodemailer | Dilip Sanap</title>
+  <meta name="description" content="One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/notification-system-nextjs-nodemailer.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Building Scalable Notification Systems with Next.js &amp; Nodemailer | Dilip Sanap">
+  <meta property="og:description" content="One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/notification-system-nextjs-nodemailer.html">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Building Scalable Notification Systems with Next.js & Nodemailer","description":"One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.","datePublished":"2025-02-14","author":{"@type":"Person","name":"Dilip Sanap","url":"https://dilipsanap.com"},"mainEntityOfPage":"https://dilipsanap.com/articles/notification-system-nextjs-nodemailer.html","keywords":"Notifications, Nodemailer, Next.js"}</script>
+</head>
+<body class="article-page">
+  <div class="read-progress" aria-hidden="true"><span></span></div>
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./index.html"><i class='bx bx-book-open'></i> <span>All articles</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="article-hero">
+      <div class="article-hero-cover" style="--h:35" aria-hidden="true"><i class='bx bx-bell'></i></div>
+      <div class="container article-hero-inner">
+        <a class="back-link" href="../index.html#articles"><i class='bx bx-left-arrow-alt'></i> Back to portfolio</a>
+        <div class="tags"><span>Notifications</span><span>Nodemailer</span><span>Next.js</span></div>
+        <h1>Building Scalable Notification Systems with Next.js &amp; Nodemailer</h1>
+        <p class="article-lede">One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.</p>
+        <p class="article-meta"><span class="byline"><span class="logo-mark">DS</span> Dilip Sanap</span> &middot; <time datetime="2025-02-14">14 February 2025</time> &middot; 9 min read</p>
+      </div>
+    </section>
+    <div class="container article-layout">
+      <aside class="article-toc">
+        <details open>
+          <summary>On this page</summary>
+          <ol><li class="toc-h2"><a href="#one-event-many-channels">One event, many channels</a></li><li class="toc-h2"><a href="#storing-in-app-notifications">Storing in-app notifications</a></li><li class="toc-h2"><a href="#never-send-email-in-the-request">Never send email inside the request</a></li><li class="toc-h2"><a href="#the-worker-and-nodemailer">The worker and Nodemailer</a></li><li class="toc-h3"><a href="#templating">Templating</a></li><li class="toc-h2"><a href="#preferences-and-unsubscribe">User preferences and unsubscribe</a></li><li class="toc-h2"><a href="#unread-counts-in-nextjs">Unread counts in the Next.js UI</a></li><li class="toc-h2"><a href="#takeaways">Key takeaways</a></li></ol>
+        </details>
+      </aside>
+      <article class="prose">
+<p>Notifications look like a small feature until you build them. A new comment needs to show a badge in the app, send an email to some users but not others, and do it without slowing down the request that caused it. When the email provider has a bad minute, nothing should be lost and nobody should get the same email three times.</p>
+<p>I built the chat, notification and email pieces of a penetration-testing-as-a-service platform with Node.js, Next.js and Socket.io. This article is the design I would use again: one event model, a queue between the API and the mail server, a pooled Nodemailer transport, retries that are safe to repeat, user preferences, and an unread count in the UI that updates live.</p>
+
+<h2 id="one-event-many-channels">One event, many channels</h2>
+<p>The first mistake is to write "send email" calls all over the codebase. Each feature then grows its own rules for who gets told and how. Instead, the code that changes state should publish a single notification event. A separate layer decides which channels it fans out to.</p>
+<p>An event says what happened, not how to deliver it. It has a stable id, a type, the actor, the recipients and a small payload. The fan-out step reads each recipient's preferences and creates one delivery per channel.</p>
+<pre><code class="language-ts">// notifications/events.ts
+import { randomUUID } from 'node:crypto';
+
+export type NotificationType = 'finding.commented' | 'report.ready' | 'chat.mention';
+export type Channel = 'in_app' | 'email';
+
+export interface NotificationEvent {
+  id: string;              // stable id, used for idempotency
+  type: NotificationType;
+  actorId: string;
+  recipientIds: string[];
+  payload: Record&lt;string, string&gt;;
+  createdAt: Date;
+}
+
+export async function publish(
+  input: Omit&lt;NotificationEvent, 'id' | 'createdAt'&gt;,
+): Promise&lt;void&gt; {
+  const event: NotificationEvent = { ...input, id: randomUUID(), createdAt: new Date() };
+
+  for (const userId of event.recipientIds) {
+    if (userId === event.actorId) continue; // don't notify people about their own actions
+    const prefs = await getPreferences(userId);
+
+    if (prefs.inApp[event.type] !== false) {
+      await saveInAppNotification(event, userId);   // fast DB write
+      await pushRealtime(userId, event);            // best effort
+    }
+    if (prefs.email[event.type] === true) {
+      await enqueueEmail(event, userId);            // never send inline
+    }
+  }
+}</code></pre>
+<p>Notice the defaults. In-app is opt-out because it is cheap and quiet. Email is opt-in per type, because email is noisy and people unsubscribe from everything when it is overused. For a large recipient list, push the fan-out itself onto the queue too, so the request only writes one job.</p>
+
+<h2 id="storing-in-app-notifications">Storing in-app notifications</h2>
+<p>In-app notifications are rows (or documents) per recipient. Keep them simple: who, what type, a rendered title, a link, and a <code>readAt</code> timestamp that is null until the user opens it. A timestamp beats a boolean: you can later clean up old read items.</p>
+<p>On our platform the data lived in MongoDB, so the shape looked like this:</p>
+<pre><code class="language-js">// models/notification.js
+import mongoose from 'mongoose';
+
+const notificationSchema = new mongoose.Schema({
+  userId:  { type: mongoose.Types.ObjectId, required: true },
+  eventId: { type: String, required: true },
+  type:    { type: String, required: true },
+  title:   { type: String, required: true },
+  link:    { type: String },
+  readAt:  { type: Date, default: null },
+}, { timestamps: true });
+
+// One notification per event per user, even if publish() runs twice
+notificationSchema.index({ userId: 1, eventId: 1 }, { unique: true });
+// Fast unread count and newest-first listing
+notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 });
+
+export const Notification = mongoose.model('Notification', notificationSchema);
+
+export const unreadCount = (userId) =&gt;
+  Notification.countDocuments({ userId, readAt: null });
+
+export const markAllRead = (userId) =&gt;
+  Notification.updateMany({ userId, readAt: null }, { $set: { readAt: new Date() } });</code></pre>
+<p>The unique index on <code>(userId, eventId)</code> is what makes the in-app channel idempotent. If a retry inserts the same notification again, the database rejects the duplicate and you treat that error as success.</p>
+
+<h2 id="never-send-email-in-the-request">Never send email inside the request</h2>
+<p>SMTP is slow and unreliable compared to your database. A single send can take hundreds of milliseconds, and providers rate limit, time out and return temporary errors. If you send inside the HTTP handler, the user waits for it, a failure turns into a 500 for an action that actually succeeded, and a restart in the middle loses the email.</p>
+<p>Put a queue in between. I use <a href="https://docs.bullmq.io/">BullMQ</a> on Redis. The API adds a job and returns. A worker process takes jobs, sends them, and retries with backoff when something fails.</p>
+<pre><code class="language-ts">// queues/email.ts
+import { Queue } from 'bullmq';
+import type { NotificationEvent } from '../notifications/events.js';
+
+const connection = { host: process.env.REDIS_HOST, port: 6379 };
+export const emailQueue = new Queue('email', { connection });
+
+export async function enqueueEmail(event: NotificationEvent, userId: string) {
+  await emailQueue.add(
+    event.type,
+    { eventId: event.id, userId, type: event.type, payload: event.payload },
+    {
+      jobId: `${event.id}-${userId}`,          // same event + user = same job
+      attempts: 6,
+      backoff: { type: 'exponential', delay: 5_000 },
+      removeOnComplete: { age: 24 * 3600 },
+      removeOnFail: { age: 7 * 24 * 3600 },
+    },
+  );
+}</code></pre>
+<p>The custom <code>jobId</code> matters. BullMQ will not add a second job with an id that already exists, so if <code>publish()</code> is retried you still get one email job. With exponential backoff starting at 5 seconds, six attempts cover a few minutes of provider trouble.</p>
+
+<h2 id="the-worker-and-nodemailer">The worker and Nodemailer</h2>
+<p><a href="https://nodemailer.com/">Nodemailer</a> with <code>pool: true</code> keeps a few SMTP connections open and reuses them. Without pooling, every email opens a new TCP and TLS connection, which is slow and can trip connection limits on the provider side. Create the transport once per worker process, not per job.</p>
+<pre><code class="language-ts">// workers/email-worker.ts
+import { Worker, UnrecoverableError } from 'bullmq';
+import nodemailer from 'nodemailer';
+import { renderEmail } from '../email/templates.js';
+import { deliveries, users } from '../db.js';
+
+const transporter = nodemailer.createTransport({
+  pool: true,
+  host: process.env.SMTP_HOST,
+  port: 465,
+  secure: true,
+  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  maxConnections: 5,
+  maxMessages: 100,     // recycle a connection after 100 messages
+});
+
+await transporter.verify(); // fail fast on bad credentials at startup
+
+const worker = new Worker('email', async (job) =&gt; {
+  const { eventId, userId, type, payload } = job.data;
+  const key = `${eventId}:${userId}:email`;
+
+  if (await deliveries.isSent(key)) return 'already-sent';
+
+  const user = await users.findById(userId);
+  if (!user?.email || user.emailUnsubscribed) {
+    throw new UnrecoverableError('No deliverable address'); // don't retry
+  }
+
+  const { subject, html, text } = renderEmail(type, { ...payload, name: user.name });
+  const unsubscribeUrl = `${process.env.APP_URL}/api/unsubscribe?token=${user.unsubscribeToken}`;
+
+  const info = await transporter.sendMail({
+    from: '"Platform Alerts" &lt;alerts@example.com&gt;',
+    to: user.email,
+    subject,
+    html,
+    text,
+    headers: {
+      'List-Unsubscribe': `&lt;${unsubscribeUrl}&gt;`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  });
+
+  await deliveries.markSent(key, info.messageId);
+  return info.messageId;
+}, {
+  connection: { host: process.env.REDIS_HOST, port: 6379, maxRetriesPerRequest: null },
+  concurrency: 5,
+  limiter: { max: 10, duration: 1000 }, // stay under the provider's rate limit
+});
+
+worker.on('failed', (job, err) =&gt; {
+  console.error({ jobId: job?.id, attempts: job?.attemptsMade, err: err.message });
+});</code></pre>
+<p>A thrown error makes BullMQ retry the job using the backoff you set. <code>UnrecoverableError</code> tells it to stop, which is right for problems that time will not fix, such as a missing address.</p>
+<aside class="callout warn">Email delivery is at-least-once, not exactly-once. If the worker crashes after the SMTP server accepts the message but before <code>markSent</code> runs, the retry sends it again. The delivery check shrinks that window to almost nothing, but it cannot close it fully. Design your emails so a rare duplicate is harmless.</aside>
+
+<h3 id="templating">Templating</h3>
+<p>Keep templates out of business code. One template per notification type, with a subject, an HTML body and a plain-text body. Use an engine that escapes values by default. User-controlled text such as a comment or a finding title ends up in the HTML, and on a security product you do not want an HTML injection in your own alert email.</p>
+<pre><code class="language-ts">// email/templates.ts
+import Handlebars from 'handlebars';
+
+const templates = {
+  'finding.commented': {
+    subject: Handlebars.compile('New comment on {{findingTitle}}'),
+    html: Handlebars.compile(
+      '&lt;p&gt;Hi {{name}},&lt;/p&gt;&lt;p&gt;{{actorName}} commented on ' +
+      '&lt;a href="{{link}}"&gt;{{findingTitle}}&lt;/a&gt;.&lt;/p&gt;'
+    ),
+    text: Handlebars.compile('Hi {{name}}, {{actorName}} commented on {{findingTitle}}: {{link}}'),
+  },
+} as const;
+
+export function renderEmail(type: keyof typeof templates, data: Record&lt;string, string&gt;) {
+  const t = templates[type];
+  return { subject: t.subject(data), html: t.html(data), text: t.text(data) };
+}</code></pre>
+<p>Double braces in Handlebars HTML-escape the value. Never use triple braces for user content. Always send a text part as well.</p>
+
+<h2 id="preferences-and-unsubscribe">User preferences and unsubscribe</h2>
+<p>Preferences should be per notification type and per channel. A simple document per user works: <code>{ inApp: { 'chat.mention': true }, email: { 'report.ready': true } }</code>. Read it in the fan-out step, so a user who turns email off never gets a job created.</p>
+<p>Every non-essential email needs a working unsubscribe link. The <code>List-Unsubscribe</code> and <code>List-Unsubscribe-Post</code> headers in the worker above implement one-click unsubscribe as described in <a href="https://www.rfc-editor.org/rfc/rfc8058">RFC 8058</a>, which mail clients show as a native button. The token in the URL should be a random value stored on the user, not the user id, so nobody can unsubscribe someone else by guessing. The endpoint must accept a POST without a login and must be idempotent.</p>
+<p>Security emails are different. Password changes, new MFA devices and similar account events should always be sent. Do not let users turn those off, and do not route them through the marketing-style preferences.</p>
+
+<h2 id="unread-counts-in-nextjs">Unread counts in the Next.js UI</h2>
+<p>There are two ways to keep the badge current: polling and pushing.</p>
+<ul>
+<li><strong>Polling</strong> is simple and works through every proxy. Fetching <code>/api/notifications/unread-count</code> every 30 to 60 seconds is fine for most apps, and the indexed count query is cheap.</li>
+<li><strong>Pushing</strong> with Socket.io gives instant updates, which matters for chat. It needs a long-lived connection and, when you run more than one server, a Redis adapter so every instance can reach every user.</li>
+</ul>
+<p>I use both: load the count on mount, then let socket events adjust it. If the socket drops, the next fetch corrects any drift. On the server, each authenticated socket joins a room named after its user, and the API or the worker emits to that room. Because the worker is a separate process, it uses <a href="https://github.com/socketio/socket.io-redis-emitter">@socket.io/redis-emitter</a> to send events through Redis to whichever server holds the connection.</p>
+<pre><code class="language-tsx">'use client';
+import { useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
+
+export function useUnreadCount() {
+  const [count, setCount] = useState(0);
+
+  useEffect(() =&gt; {
+    let cancelled = false;
+    const refresh = async () =&gt; {
+      const res = await fetch('/api/notifications/unread-count', { cache: 'no-store' });
+      if (res.ok &amp;&amp; !cancelled) setCount((await res.json()).count);
+    };
+    refresh();
+
+    const socket = io(process.env.NEXT_PUBLIC_SOCKET_URL!, { withCredentials: true });
+    socket.on('notification:new', () =&gt; setCount((c) =&gt; c + 1));
+    socket.on('notification:read-all', () =&gt; setCount(0));
+    socket.on('connect', refresh); // resync after reconnects
+
+    return () =&gt; {
+      cancelled = true;
+      socket.disconnect();
+    };
+  }, []);
+
+  return count;
+}</code></pre>
+<p>Authenticate the socket on the server during the handshake using the same session cookie as the HTTP API, and join the room from the verified user id. Never trust a user id sent by the client in the connection payload, or anyone could listen to anyone's notifications.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>Publish one notification event and fan it out to channels based on user preferences. Do not scatter email calls across features.</li>
+<li>Never send email inside the request. Queue it with BullMQ and let a worker retry with exponential backoff.</li>
+<li>Make every step idempotent: a unique index for in-app rows, a deterministic <code>jobId</code>, and a sent-check before each email. Accept that email is still at-least-once.</li>
+<li>Use a pooled Nodemailer transport created once per worker, escape template values, and always include a text part and one-click unsubscribe.</li>
+<li>Show unread counts with an initial fetch plus Socket.io pushes, resync on reconnect, and authenticate sockets on the server.</li>
+</ul>
+        <section class="article-end">
+          <div class="share">
+            <span class="muted">Share this article</span>
+            <a class="icon-btn" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fnotification-system-nextjs-nodemailer.html" target="_blank" rel="noopener" aria-label="Share on LinkedIn"><i class='bx bxl-linkedin'></i></a>
+            <a class="icon-btn" href="https://twitter.com/intent/tweet?text=Building%20Scalable%20Notification%20Systems%20with%20Next.js%20%26%20Nodemailer&amp;url=https%3A%2F%2Fdilipsanap.com%2Farticles%2Fnotification-system-nextjs-nodemailer.html" target="_blank" rel="noopener" aria-label="Share on X"><i class='bx bxl-twitter'></i></a>
+            <button class="icon-btn copy-link" data-url="https://dilipsanap.com/articles/notification-system-nextjs-nodemailer.html" aria-label="Copy link"><i class='bx bx-link'></i></button>
+          </div>
+          <div class="author-box">
+            <img src="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg" alt="Dilip Sanap" width="64" height="64" loading="lazy">
+            <div>
+              <strong>Dilip Sanap</strong>
+              <p class="muted">Senior Software Engineer at SecurityBoat. I build secure web platforms with Node.js, Next.js, GraphQL and PostgreSQL, and bring LLMs and AI agents into real products.</p>
+              <a href="../index.html#contact">Get in touch <i class='bx bx-right-arrow-alt'></i></a>
+            </div>
+          </div>
+          <nav class="pager" aria-label="More articles"><a class="pager-prev" href="./rbac-middleware-express.html"><span class="muted">&larr; Newer</span><strong>Implementing RBAC Middleware in Express.js</strong></a><a class="pager-next" href="./graphql-postgresql-scalable-apis.html"><span class="muted">Older &rarr;</span><strong>Building Scalable APIs with GraphQL and PostgreSQL</strong></a></nav>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/dockerfile.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/graphql.min.js" defer></script>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

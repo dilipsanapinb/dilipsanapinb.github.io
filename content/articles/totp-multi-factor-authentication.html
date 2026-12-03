@@ -1,0 +1,210 @@
+<p>Passwords get phished, reused and leaked. A second factor turns a stolen password from an account takeover into a failed login. Time-based one-time passwords (TOTP), the six-digit codes from apps like Google Authenticator or 1Password, are the most common second factor because they work offline and cost nothing to send.</p>
+<p>I implemented TOTP-based MFA, together with Argon2id password hashing, on a bug bounty platform where accounts hold unpatched vulnerability details. This article walks through how TOTP actually works, enrolment, verification with replay protection, encrypting secrets at rest, recovery codes, rate limiting and the login flow. The code uses only <code>node:crypto</code> for the algorithm, so you can see every step.</p>
+
+<h2 id="how-totp-works">How TOTP works</h2>
+<p>TOTP is defined in <a href="https://www.rfc-editor.org/rfc/rfc6238">RFC 6238</a> and builds on HOTP from <a href="https://www.rfc-editor.org/rfc/rfc4226">RFC 4226</a>. The server and the authenticator app share a random secret. Neither side sends codes to the other; both compute the same code from the secret and the current time.</p>
+<ol>
+<li>Take the current Unix time and divide by the step size, usually 30 seconds. The integer result is the counter <em>T</em>. It changes every 30 seconds.</li>
+<li>Compute HMAC-SHA1 of <em>T</em> (as an 8-byte big-endian number) using the shared secret as the key.</li>
+<li>Apply "dynamic truncation": the low 4 bits of the last HMAC byte pick an offset, and you read 4 bytes from there as a 31-bit integer.</li>
+<li>Take that number modulo 1,000,000 and left-pad with zeros to get 6 digits.</li>
+</ol>
+<p>SHA-1 is fine here. TOTP relies on HMAC, not on collision resistance, and SHA-1 is what nearly every authenticator app supports by default.</p>
+<pre><code class="language-ts">// totp.ts
+import { createHmac } from 'node:crypto';
+
+export const STEP_SECONDS = 30;
+const DIGITS = 6;
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+export function base32Decode(input: string): Buffer {
+  let bits = 0, value = 0;
+  const out: number[] = [];
+  for (const ch of input.replace(/=+$/, '').toUpperCase()) {
+    const idx = B32.indexOf(ch);
+    if (idx === -1) throw new Error('Invalid base32 character');
+    value = (value &lt;&lt; 5) | idx;
+    bits += 5;
+    if (bits &gt;= 8) {
+      out.push((value &gt;&gt;&gt; (bits - 8)) &amp; 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+export function hotp(key: Buffer, counter: number): string {
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac('sha1', key).update(msg).digest();
+  const offset = mac[mac.length - 1] &amp; 0x0f;
+  const bin = mac.readUInt32BE(offset) &amp; 0x7fffffff;
+  return (bin % 10 ** DIGITS).toString().padStart(DIGITS, '0');
+}
+
+export const currentStep = (now = Date.now()) =&gt; Math.floor(now / 1000 / STEP_SECONDS);</code></pre>
+<p>Test it against the vectors in the RFC appendix before you trust it. With the ASCII secret <code>12345678901234567890</code> at time 59, the 8-digit SHA-1 result is <code>94287082</code>, so the 6-digit code is <code>287082</code>. If you prefer a library, <a href="https://github.com/yeojz/otplib">otplib</a> is widely used; just pin its version, since its API has changed between major releases.</p>
+
+<h2 id="enrolment">Enrolment: secret, QR code and confirmation</h2>
+<p>Enrolment has three steps, and the third is the one people skip.</p>
+<ol>
+<li>Generate a random secret of at least 160 bits (20 bytes) with a CSPRNG and encode it as base32.</li>
+<li>Build an <code>otpauth://</code> URI and show it as a QR code, with the base32 secret as text for manual entry.</li>
+<li>Ask the user for a code from the app and verify it. Only then turn MFA on.</li>
+</ol>
+<p>Without step 3, a user who scans badly, or whose phone clock is wrong, locks themselves out the moment they log out. Store the new secret as "pending" until it is confirmed.</p>
+<pre><code class="language-ts">import { randomBytes } from 'node:crypto';
+import QRCode from 'qrcode';
+
+// B32 is the same alphabet as in totp.ts
+function base32Encode(buf: Buffer): string {
+  let bits = 0, value = 0, out = '';
+  for (const byte of buf) {
+    value = (value &lt;&lt; 8) | byte;
+    bits += 8;
+    while (bits &gt;= 5) {
+      out += B32[(value &gt;&gt;&gt; (bits - 5)) &amp; 31];
+      bits -= 5;
+    }
+  }
+  if (bits &gt; 0) out += B32[(value &lt;&lt; (5 - bits)) &amp; 31];
+  return out;
+}
+
+export async function startEnrolment(user: { id: string; email: string }) {
+  const secret = base32Encode(randomBytes(20));
+  const issuer = 'ExampleApp';
+  const label = encodeURIComponent(`${issuer}:${user.email}`);
+  const params = new URLSearchParams({
+    secret, issuer, algorithm: 'SHA1', digits: '6', period: '30',
+  });
+  const uri = `otpauth://totp/${label}?${params}`;
+
+  await db.mfa.savePending(user.id, encryptSecret(secret, user.id)); // not active yet
+  return { qrDataUrl: await QRCode.toDataURL(uri), manualKey: secret };
+}</code></pre>
+<p>Show the secret once, during enrolment, and never return it from any API afterwards. Do not log the URI. Anyone with the secret can generate valid codes forever.</p>
+
+<h2 id="verification-and-replay">Verification with a time window and replay protection</h2>
+<p>Phone clocks drift and people type slowly, so accept the previous and next step as well as the current one. That ±1 window gives roughly 90 seconds of validity. Do not widen it further: every extra step is another valid guess for an attacker.</p>
+<p>A TOTP code is "one-time" only if you enforce it. Without replay protection, a code captured by a phishing page or shoulder-surfed in an office can be reused within its window. Store the last step that was accepted for each user and reject any code from that step or an earlier one. Do the update atomically, so two parallel requests with the same code cannot both succeed.</p>
+<pre><code class="language-ts">import { timingSafeEqual } from 'node:crypto';
+import { base32Decode, currentStep, hotp } from './totp.js';
+
+function matchStep(secretB32: string, token: string, now = Date.now()): number | null {
+  if (!/^\d{6}$/.test(token)) return null;
+  const key = base32Decode(secretB32);
+  const t = currentStep(now);
+  for (const step of [t - 1, t, t + 1]) {
+    if (timingSafeEqual(Buffer.from(hotp(key, step)), Buffer.from(token))) return step;
+  }
+  return null;
+}
+
+export async function verifyTotp(userId: string, token: string): Promise&lt;boolean&gt; {
+  const record = await db.mfa.getActive(userId);
+  if (!record) return false;
+
+  const step = matchStep(decryptSecret(record.secretEnc, userId), token);
+  if (step === null) return false;
+
+  // Atomic: succeeds only if this step is newer than the last accepted one
+  const { rowCount } = await pool.query(
+    `UPDATE user_mfa SET last_used_step = $2
+      WHERE user_id = $1 AND (last_used_step IS NULL OR last_used_step &lt; $2)`,
+    [userId, step],
+  );
+  return rowCount === 1;
+}</code></pre>
+<p><code>timingSafeEqual</code> compares in constant time, so response timing does not reveal how many leading digits were right. Both buffers are always 6 bytes because the format check runs first; <code>timingSafeEqual</code> throws if lengths differ.</p>
+
+<h2 id="encrypting-secrets-at-rest">Encrypting TOTP secrets at rest</h2>
+<p>You cannot hash a TOTP secret, because the server needs the raw value to compute codes. So encrypt it. If the database leaks through a backup or an injection bug, the attacker gets ciphertext, not working second factors for every user.</p>
+<p>AES-256-GCM is a good default: it encrypts and authenticates, so tampered ciphertext fails to decrypt instead of producing garbage. Use a fresh 12-byte random IV per encryption and store it with the ciphertext and auth tag. Binding the user id as additional authenticated data (AAD) stops someone with database write access from copying their own secret onto another user's row.</p>
+<pre><code class="language-ts">import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+
+// 32-byte key loaded at startup from a secret manager (AWS Secrets Manager, KMS, Vault)
+const KEY = Buffer.from(process.env.MFA_ENC_KEY_B64!, 'base64');
+
+export function encryptSecret(plain: string, userId: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', KEY, iv);
+  cipher.setAAD(Buffer.from(userId));
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return ['v1', iv.toString('base64'), tag.toString('base64'), ct.toString('base64')].join('.');
+}
+
+export function decryptSecret(stored: string, userId: string): string {
+  const [version, iv, tag, ct] = stored.split('.');
+  if (version !== 'v1') throw new Error('Unknown key version');
+  const decipher = createDecipheriv('aes-256-gcm', KEY, Buffer.from(iv, 'base64'));
+  decipher.setAAD(Buffer.from(userId));
+  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(ct, 'base64')), decipher.final()]).toString('utf8');
+}</code></pre>
+<p>The version prefix makes key rotation possible: add a <code>v2</code> key, decrypt old values with <code>v1</code> and re-encrypt on next use or in a background job. Keep the key out of the database, the repository and the container image. In Kubernetes, mount it from a secret store rather than baking it into an environment file.</p>
+
+<h2 id="recovery-codes">One-time recovery codes</h2>
+<p>Phones get lost. Without a recovery path, support ends up resetting MFA by email, which quietly turns your second factor back into one. Generate around ten random recovery codes at enrolment, show them once, and store only hashes.</p>
+<pre><code class="language-ts">import { randomBytes } from 'node:crypto';
+import argon2 from 'argon2';
+
+export async function generateRecoveryCodes(userId: string): Promise&lt;string[]&gt; {
+  const codes = Array.from({ length: 10 }, () =&gt; {
+    const hex = randomBytes(5).toString('hex'); // 40 bits each
+    return `${hex.slice(0, 5)}-${hex.slice(5)}`;
+  });
+  const hashes = await Promise.all(codes.map((c) =&gt; argon2.hash(c, { type: argon2.argon2id })));
+  await db.recovery.replaceAll(userId, hashes); // invalidates any old set
+  return codes; // show once, never store in plain text
+}
+
+export async function useRecoveryCode(userId: string, input: string): Promise&lt;boolean&gt; {
+  const normalized = input.trim().toLowerCase();
+  for (const row of await db.recovery.unused(userId)) {
+    if (await argon2.verify(row.hash, normalized)) {
+      return db.recovery.markUsed(row.id); // must be atomic: used_at IS NULL check
+    }
+  }
+  return false;
+}</code></pre>
+<p>Argon2id is the hash the <a href="https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html">OWASP Password Storage Cheat Sheet</a> recommends first, and it is the same function we used for passwords. Each code works once. When a user signs in with a recovery code, notify them by email and prompt them to set up a new authenticator.</p>
+
+<h2 id="login-flow-and-rate-limiting">Login flow and rate limiting</h2>
+<p>The login is two stages, and the first must not grant any access.</p>
+<ol>
+<li>The user submits email and password. If MFA is on, create a short-lived session marked <code>mfaPending</code> with the user id. It expires in about five minutes and can only call the MFA verify endpoint.</li>
+<li>The user submits a TOTP or recovery code. On success, regenerate the session id (to prevent session fixation), clear the pending flag and issue the full session.</li>
+</ol>
+<pre><code class="language-ts">app.post('/auth/mfa/verify', mfaLimiter, async (req, res) =&gt; {
+  const pending = req.session.mfaPending;
+  if (!pending || pending.expiresAt &lt; Date.now()) return res.status(401).end();
+
+  const ok = req.body.recoveryCode
+    ? await useRecoveryCode(pending.userId, req.body.recoveryCode)
+    : await verifyTotp(pending.userId, String(req.body.code ?? ''));
+
+  if (!ok) {
+    await recordFailedMfa(pending.userId); // lock after N failures, alert the user
+    return res.status(401).json({ error: 'Invalid code' });
+  }
+
+  req.session.regenerate((err) =&gt; {
+    if (err) return res.status(500).end();
+    req.session.userId = pending.userId;
+    req.session.mfaVerifiedAt = Date.now();
+    res.json({ ok: true });
+  });
+});</code></pre>
+<p>A 6-digit code has a million values and three are valid at any moment. Without limits, an attacker who has the password can brute-force it in hours. Rate limit by user id, not just by IP, since IPs are cheap. Five attempts per pending session and a lockout with exponential delay after repeated failures is a reasonable start. The <a href="https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html">OWASP MFA Cheat Sheet</a> covers more cases.</p>
+<aside class="callout warn">Make the password step return the same response whether or not MFA is enabled and whether or not the password was right for an account. Otherwise the endpoint tells attackers which passwords are valid. Also require a fresh MFA check before sensitive changes such as disabling MFA or changing the email address.</aside>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+<li>TOTP is HMAC-SHA1 over a 30-second counter, truncated to 6 digits. Test your code against the RFC 6238 vectors.</li>
+<li>Generate a 160-bit secret, show it as an <code>otpauth://</code> QR code, and enable MFA only after the user confirms a code.</li>
+<li>Accept a ±1 step window, compare in constant time, and reject any code from an already-used step with an atomic update.</li>
+<li>Encrypt secrets with AES-256-GCM using a key from a secret manager; hash recovery codes with Argon2id and allow each one once.</li>
+<li>Use a short-lived MFA-pending session, regenerate the session on success, and rate limit by user.</li>
+</ul>

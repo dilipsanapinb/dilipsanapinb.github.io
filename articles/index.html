@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Articles | Dilip Sanap</title>
+  <meta name="description" content="Articles by Dilip Sanap on Node.js, GraphQL, PostgreSQL, React, security and DevOps.">
+  <link rel="canonical" href="https://dilipsanap.com/articles/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Articles | Dilip Sanap">
+  <meta property="og:description" content="Articles by Dilip Sanap on Node.js, GraphQL, PostgreSQL, React, security and DevOps.">
+  <meta property="og:url" content="https://dilipsanap.com/articles/">
+  <meta property="og:image" content="https://i.ibb.co/Zz67pppm/Dilip-photo.jpg">
+  <meta name="twitter:card" content="summary">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%236366f1'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='28' fill='white'>DS</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
+  <link rel="stylesheet" href="../index.css?v=4">
+  <link rel="stylesheet" href="../articles.css?v=1">
+</head>
+<body class="article-page">
+  <header id="header">
+    <nav class="nav container">
+      <a href="../index.html" class="logo"><span class="logo-mark">DS</span><span>Dilip Sanap</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="../index.html"><i class='bx bx-home'></i> <span>Portfolio</span></a>
+        <button id="darkmode" class="icon-btn" aria-label="Toggle colour theme"><i class='bx bx-sun'></i></button>
+      </div>
+    </nav>
+  </header>
+  <main class="section archive">
+    <div class="container">
+      <div class="section-head">
+        <p class="kicker">Articles</p>
+        <h1>Notes from building real products</h1>
+        <p class="muted archive-intro">11 articles on the problems I have worked on: APIs, security, real-time features, PDF reports and shipping to production.</p>
+      </div>
+      <div class="filter-bar" role="toolbar" aria-label="Filter by topic"></div>
+      <div class="article-grid">
+          <article class="article-card" data-tags="Markdown|File Upload|Next.js|Chakra UI">
+            <a class="article-card-link" href="./custom-markdown-editor-image-upload.html" aria-label="Building a Custom Markdown Editor with Image Upload">
+              <div class="article-cover" style="--h:250" aria-hidden="true"><i class='bx bx-edit-alt'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-06-18">18 June 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Building a Custom Markdown Editor with Image Upload</h3>
+                <p class="article-excerpt">Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.</p>
+                <div class="tags"><span>Markdown</span><span>File Upload</span><span>Next.js</span><span>Chakra UI</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="Playwright|Puppeteer|PDF|Node.js">
+            <a class="article-card-link" href="./pdf-generation-playwright-puppeteer.html" aria-label="PDF Generation with Playwright and Puppeteer in Node.js">
+              <div class="article-cover" style="--h:240" aria-hidden="true"><i class='bx bxs-file-pdf'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-05-12">12 May 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">PDF Generation with Playwright and Puppeteer in Node.js</h3>
+                <p class="article-excerpt">How to turn HTML templates into high-quality PDFs of 1,000+ pages with Playwright and Puppeteer, including password protection and keeping memory under control.</p>
+                <div class="tags"><span>Playwright</span><span>Puppeteer</span><span>PDF</span><span>Node.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="GraphQL|Authentication|JWT">
+            <a class="article-card-link" href="./graphql-authentication-authorization.html" aria-label="Authentication &amp; Authorization in GraphQL APIs">
+              <div class="article-cover" style="--h:320" aria-hidden="true"><i class='bx bx-key'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-04-08">8 April 2025</time> &middot; 8 min read</p>
+                <h3 class="article-title">Authentication &amp; Authorization in GraphQL APIs</h3>
+                <p class="article-excerpt">Securing a GraphQL API: verifying JWTs once in the context, enforcing permissions per resolver and per field, and why one endpoint changes how you think about access control.</p>
+                <div class="tags"><span>GraphQL</span><span>Authentication</span><span>JWT</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="RBAC|Express.js|Middleware">
+            <a class="article-card-link" href="./rbac-middleware-express.html" aria-label="Implementing RBAC Middleware in Express.js">
+              <div class="article-cover" style="--h:160" aria-hidden="true"><i class='bx bx-shield-quarter'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-03-22">22 March 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Implementing RBAC Middleware in Express.js</h3>
+                <p class="article-excerpt">A role-based access control layer for Express: roles and permissions as data, a small authorize() middleware, role hierarchies, and checks on the resource itself.</p>
+                <div class="tags"><span>RBAC</span><span>Express.js</span><span>Middleware</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="Notifications|Nodemailer|Next.js">
+            <a class="article-card-link" href="./notification-system-nextjs-nodemailer.html" aria-label="Building Scalable Notification Systems with Next.js &amp; Nodemailer">
+              <div class="article-cover" style="--h:35" aria-hidden="true"><i class='bx bx-bell'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-02-14">14 February 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Building Scalable Notification Systems with Next.js &amp; Nodemailer</h3>
+                <p class="article-excerpt">One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.</p>
+                <div class="tags"><span>Notifications</span><span>Nodemailer</span><span>Next.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="GraphQL|PostgreSQL|Node.js">
+            <a class="article-card-link" href="./graphql-postgresql-scalable-apis.html" aria-label="Building Scalable APIs with GraphQL and PostgreSQL">
+              <div class="article-cover" style="--h:200" aria-hidden="true"><i class='bx bx-data'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-12-15">15 December 2024</time> &middot; 8 min read</p>
+                <h3 class="article-title">Building Scalable APIs with GraphQL and PostgreSQL</h3>
+                <p class="article-excerpt">Schema design, DataLoader to kill the N+1 problem, cursor pagination, and the PostgreSQL indexes that keep a GraphQL API fast as data grows.</p>
+                <div class="tags"><span>GraphQL</span><span>PostgreSQL</span><span>Node.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="Security|Authentication|TOTP">
+            <a class="article-card-link" href="./totp-multi-factor-authentication.html" aria-label="Implementing Multi-Factor Authentication in Modern Web Apps">
+              <div class="article-cover" style="--h:280" aria-hidden="true"><i class='bx bx-lock-alt'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-11-28">28 November 2024</time> &middot; 8 min read</p>
+                <h3 class="article-title">Implementing Multi-Factor Authentication in Modern Web Apps</h3>
+                <p class="article-excerpt">A practical guide to TOTP-based MFA: how the codes work, enrolment with a QR code, verification with clock drift, recovery codes, and storing secrets safely.</p>
+                <div class="tags"><span>Security</span><span>Authentication</span><span>TOTP</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="React|Performance|Optimization">
+            <a class="article-card-link" href="./optimizing-react-for-production.html" aria-label="Optimizing React Applications for Production">
+              <div class="article-cover" style="--h:190" aria-hidden="true"><i class='bx bxl-react'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-10-22">22 October 2024</time> &middot; 8 min read</p>
+                <h3 class="article-title">Optimizing React Applications for Production</h3>
+                <p class="article-excerpt">Measure first, then fix: code splitting, memoization that actually helps, list virtualization, and keeping bundles small, with the profiler guiding each step.</p>
+                <div class="tags"><span>React</span><span>Performance</span><span>Optimization</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="Socket.io|Real-time|React">
+            <a class="article-card-link" href="./realtime-socketio-react.html" aria-label="Real-time Features with Socket.io and React">
+              <div class="article-cover" style="--h:130" aria-hidden="true"><i class='bx bx-message-dots'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-09-18">18 September 2024</time> &middot; 9 min read</p>
+                <h3 class="article-title">Real-time Features with Socket.io and React</h3>
+                <p class="article-excerpt">Building live chat and notifications with Socket.io: authenticated connections, rooms, reconnection, and a React hook that keeps components simple.</p>
+                <div class="tags"><span>Socket.io</span><span>Real-time</span><span>React</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="PostgreSQL|MongoDB|Databases">
+            <a class="article-card-link" href="./postgresql-vs-mongodb.html" aria-label="PostgreSQL vs MongoDB: Choosing the Right Database">
+              <div class="article-cover" style="--h:220" aria-hidden="true"><i class='bx bx-git-compare'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-08-14">14 August 2024</time> &middot; 8 min read</p>
+                <h3 class="article-title">PostgreSQL vs MongoDB: Choosing the Right Database</h3>
+                <p class="article-excerpt">Having shipped products on both, here is how I choose: data shape, relationships, transactions, query patterns and operations, not hype.</p>
+                <div class="tags"><span>PostgreSQL</span><span>MongoDB</span><span>Databases</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card" data-tags="Docker|AWS|Node.js|DevOps">
+            <a class="article-card-link" href="./deploy-nodejs-docker-aws.html" aria-label="Deploying Node.js Applications with Docker and AWS">
+              <div class="article-cover" style="--h:205" aria-hidden="true"><i class='bx bxl-docker'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-07-25">25 July 2024</time> &middot; 9 min read</p>
+                <h3 class="article-title">Deploying Node.js Applications with Docker and AWS</h3>
+                <p class="article-excerpt">From a laptop to production: a lean multi-stage Dockerfile, configuration through environment variables, health checks, and shipping the container to AWS.</p>
+                <div class="tags"><span>Docker</span><span>AWS</span><span>Node.js</span><span>DevOps</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+      </div>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year">2026</span> Dilip Sanap</p>
+      <div class="socials">
+        <a href="https://github.com/dilipsanapinb" target="_blank" rel="noopener" aria-label="GitHub"><i class='bx bxl-github'></i></a>
+        <a href="https://www.linkedin.com/in/dilipsanap028/" target="_blank" rel="noopener" aria-label="LinkedIn"><i class='bx bxl-linkedin'></i></a>
+        <a href="mailto:dilipinbsanap@gmail.com" aria-label="Email"><i class='bx bx-envelope'></i></a>
+      </div>
+    </div>
+  </footer>
+  <script src="../article.js?v=1" defer></script>
+</body>
+</html>

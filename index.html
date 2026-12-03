@@ -16,7 +16,8 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/devicons/devicon@latest/devicon.min.css">
   <link rel="stylesheet" href="https://unpkg.com/github-calendar@latest/dist/github-calendar-responsive.css">
-  <link rel="stylesheet" href="index.css?v=3">
+  <link rel="stylesheet" href="index.css?v=4">
+  <link rel="stylesheet" href="articles.css?v=1">
 </head>
 
 <body>
@@ -29,6 +30,7 @@
         <li class="nav-link about"><a class="nav-link-btn" href="#about">About</a></li>
         <li class="nav-link"><a class="nav-link-btn" href="#experience">Experience</a></li>
         <li class="nav-link projects"><a class="nav-link-btn" href="#projects">Projects</a></li>
+        <li class="nav-link"><a class="nav-link-btn" href="#articles">Articles</a></li>
         <li class="nav-link skills"><a class="nav-link-btn" href="#skills">Skills</a></li>
         <li class="nav-link contact"><a class="nav-link-btn" href="#contact">Contact</a></li>
         <li class="nav-link resume">
@@ -185,6 +187,42 @@
       </div>
     </section>
 
+    <!-- ===== How I work ===== -->
+    <section id="process" class="process section">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="kicker">How I work</p>
+          <h2>From a blank page to <span class="gradient-text">production</span></h2>
+        </div>
+        <ol class="process-track">
+          <li class="process-step reveal">
+            <span class="process-num">01</span>
+            <i class='bx bx-sitemap'></i>
+            <h3>Design</h3>
+            <p>Start with the API and the data model. Get the shape of the data right and the screens follow.</p>
+          </li>
+          <li class="process-step reveal">
+            <span class="process-num">02</span>
+            <i class='bx bx-code-block'></i>
+            <h3>Build securely</h3>
+            <p>Build the API and the UI together, with access control, MFA and safe password storage built in from day one.</p>
+          </li>
+          <li class="process-step reveal">
+            <span class="process-num">03</span>
+            <i class='bx bx-rocket'></i>
+            <h3>Ship</h3>
+            <p>Containerise with Docker and deploy to AWS and Kubernetes, so what works on my machine works in production.</p>
+          </li>
+          <li class="process-step reveal">
+            <span class="process-num">04</span>
+            <i class='bx bx-git-pull-request'></i>
+            <h3>Review &amp; grow the team</h3>
+            <p>Own system design and code reviews, and mentor the people around me. I've mentored 7 interns so far.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
     <!-- ===== Projects ===== -->
     <section id="projects" class="projects section">
       <div class="container">
@@ -270,6 +308,96 @@
               </div>
             </div>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Articles ===== -->
+    <section id="articles" class="articles section">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="kicker">Articles</p>
+          <h2>Notes from <span class="gradient-text">building real products</span></h2>
+          <p class="muted section-sub">What I've learned building APIs, security features, real-time apps and report generation.</p>
+        </div>
+        <div class="article-grid">
+          <!-- ARTICLES:START -->
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/custom-markdown-editor-image-upload.html" aria-label="Building a Custom Markdown Editor with Image Upload">
+              <div class="article-cover" style="--h:250" aria-hidden="true"><i class='bx bx-edit-alt'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-06-18">18 June 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Building a Custom Markdown Editor with Image Upload</h3>
+                <p class="article-excerpt">Creating a markdown editor from scratch with live preview, syntax highlighting and drag-and-drop image upload, sized for pages that render 20+ documents at once.</p>
+                <div class="tags"><span>Markdown</span><span>File Upload</span><span>Next.js</span><span>Chakra UI</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/pdf-generation-playwright-puppeteer.html" aria-label="PDF Generation with Playwright and Puppeteer in Node.js">
+              <div class="article-cover" style="--h:240" aria-hidden="true"><i class='bx bxs-file-pdf'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-05-12">12 May 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">PDF Generation with Playwright and Puppeteer in Node.js</h3>
+                <p class="article-excerpt">How to turn HTML templates into high-quality PDFs of 1,000+ pages with Playwright and Puppeteer, including password protection and keeping memory under control.</p>
+                <div class="tags"><span>Playwright</span><span>Puppeteer</span><span>PDF</span><span>Node.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/graphql-authentication-authorization.html" aria-label="Authentication &amp; Authorization in GraphQL APIs">
+              <div class="article-cover" style="--h:320" aria-hidden="true"><i class='bx bx-key'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-04-08">8 April 2025</time> &middot; 8 min read</p>
+                <h3 class="article-title">Authentication &amp; Authorization in GraphQL APIs</h3>
+                <p class="article-excerpt">Securing a GraphQL API: verifying JWTs once in the context, enforcing permissions per resolver and per field, and why one endpoint changes how you think about access control.</p>
+                <div class="tags"><span>GraphQL</span><span>Authentication</span><span>JWT</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/rbac-middleware-express.html" aria-label="Implementing RBAC Middleware in Express.js">
+              <div class="article-cover" style="--h:160" aria-hidden="true"><i class='bx bx-shield-quarter'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-03-22">22 March 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Implementing RBAC Middleware in Express.js</h3>
+                <p class="article-excerpt">A role-based access control layer for Express: roles and permissions as data, a small authorize() middleware, role hierarchies, and checks on the resource itself.</p>
+                <div class="tags"><span>RBAC</span><span>Express.js</span><span>Middleware</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/notification-system-nextjs-nodemailer.html" aria-label="Building Scalable Notification Systems with Next.js &amp; Nodemailer">
+              <div class="article-cover" style="--h:35" aria-hidden="true"><i class='bx bx-bell'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2025-02-14">14 February 2025</time> &middot; 9 min read</p>
+                <h3 class="article-title">Building Scalable Notification Systems with Next.js &amp; Nodemailer</h3>
+                <p class="article-excerpt">One notification pipeline for in-app and email: an event model, a queue so slow SMTP never blocks a request, templates, retries and user preferences.</p>
+                <div class="tags"><span>Notifications</span><span>Nodemailer</span><span>Next.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <article class="article-card reveal">
+            <a class="article-card-link" href="./articles/graphql-postgresql-scalable-apis.html" aria-label="Building Scalable APIs with GraphQL and PostgreSQL">
+              <div class="article-cover" style="--h:200" aria-hidden="true"><i class='bx bx-data'></i></div>
+              <div class="article-card-body">
+                <p class="article-meta"><time datetime="2024-12-15">15 December 2024</time> &middot; 8 min read</p>
+                <h3 class="article-title">Building Scalable APIs with GraphQL and PostgreSQL</h3>
+                <p class="article-excerpt">Schema design, DataLoader to kill the N+1 problem, cursor pagination, and the PostgreSQL indexes that keep a GraphQL API fast as data grows.</p>
+                <div class="tags"><span>GraphQL</span><span>PostgreSQL</span><span>Node.js</span></div>
+                <span class="read-more">Read article <i class='bx bx-right-arrow-alt'></i></span>
+              </div>
+            </a>
+          </article>
+          <!-- ARTICLES:END -->
+        </div>
+        <div class="articles-more reveal">
+          <a class="btn btn-ghost" href="./articles/index.html"><i class='bx bx-book-open'></i> All articles</a>
         </div>
       </div>
     </section>
@@ -362,6 +490,37 @@
       </div>
     </section>
 
+    <!-- ===== Terminal ===== -->
+    <section id="terminal" class="terminal-section section">
+      <div class="container terminal-grid">
+        <div class="section-head reveal">
+          <p class="kicker">Try it</p>
+          <h2>Explore my work <span class="gradient-text">from the terminal</span></h2>
+          <p class="muted section-sub">Type a command, or tap one of the shortcuts. Try <code>help</code>.</p>
+        </div>
+        <div class="terminal reveal" id="term">
+          <div class="terminal-bar">
+            <span class="code-dots"><i></i><i></i><i></i></span>
+            <span class="terminal-title">dilip@portfolio: ~</span>
+          </div>
+          <div class="terminal-body" id="term-out" role="log" aria-live="polite" tabindex="0"></div>
+          <form class="terminal-input" id="term-form" autocomplete="off">
+            <label for="term-cmd" class="prompt">dilip@portfolio:~$</label>
+            <input id="term-cmd" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Terminal command" placeholder="type help">
+          </form>
+          <div class="terminal-chips" aria-label="Command shortcuts">
+            <button type="button" data-cmd="whoami">whoami</button>
+            <button type="button" data-cmd="skills">skills</button>
+            <button type="button" data-cmd="experience">experience</button>
+            <button type="button" data-cmd="projects">projects</button>
+            <button type="button" data-cmd="articles">articles</button>
+            <button type="button" data-cmd="contact">contact</button>
+            <button type="button" data-cmd="sudo hire dilip">sudo hire dilip</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ===== Contact ===== -->
     <section id="contact" class="contact section">
       <div class="container contact-grid">
@@ -399,6 +558,6 @@
   </footer>
 
   <script src="https://unpkg.com/github-calendar@latest/dist/github-calendar.min.js"></script>
-  <script src="./index.js?v=3"></script>
+  <script src="./index.js?v=4"></script>
 </body>
 </html>
